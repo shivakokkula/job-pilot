@@ -1,3 +1,5 @@
+import {autoApplyAction} from './auto-apply.js';
+import {applicationKey} from './application-key.js';
 import {collectVisibleContacts} from './visible-contacts.js';
 import {extractContacts} from './contact-parser.js';
 import {portalAction} from './form.js';
@@ -12,7 +14,7 @@ function sanitized(raw){
  return p;
 }
 function resetScan(){scan=null;tabId=null;customHost='';$('review').replaceChildren();$('domain').textContent='';$('manual').textContent='';$('fill').disabled=true;}
-function renderProfile(){$('profileState').textContent=profile?'Loaded: '+(profile.name||profile.email):'Import your profile from JobPilot → Apply assistant.';$('names').hidden=!profile;$('scan').disabled=!profile;$('first').value=profile?.firstName||'';$('last').value=profile?.lastName||'';resetScan();}
+function renderProfile(){$('profileState').textContent=profile?'Loaded: '+(profile.name||profile.email):'Import your profile from JobPilot → Apply assistant.';$('names').hidden=!profile;$('scan').disabled=!profile;$('first').value=profile?.firstName||'';$('last').value=profile?.lastName||'';resetScan();clearAutoPlan();}
 async function save(){await chrome.storage.local.set({jobpilotProfile:profile});renderProfile();}
 $('file').addEventListener('change',async()=>{try{const f=$('file').files[0];if(!f||f.size>200000)throw Error('Select a JobPilot autofill profile JSON (under 200 KB).');let data=JSON.parse(await f.text());if(data.format!=='jobpilot-autofill-v1')throw Error('Export the profile from JobPilot Apply assistant, not the full account backup.');profile=sanitized(data.profile);await save();status('Imported. Confirm given and family names before filling.');}catch(e){status(e.message)}finally{$('file').value='';}});
 $('saveNames').onclick=async()=>{if(!profile)return;profile.firstName=$('first').value.trim();profile.lastName=$('last').value.trim();await save();status('Names saved.')};
@@ -34,7 +36,7 @@ $('fill').onclick=async()=>{if(!scan)return;try{
  if(result.error)throw Error(result.error);const done=result.results.filter(r=>r.status==='Filled').length;
  resetScan();status(done+' field(s) filled; '+(result.results.length-done)+' skipped. Check all answers, attach your résumé and submit yourself. Inspect next steps again.');
  }catch(e){status(e.message);$('fill').disabled=false;}};
-(async()=>{try{const saved=await chrome.storage.local.get('jobpilotProfile');if(saved.jobpilotProfile)profile=sanitized(saved.jobpilotProfile);}catch(e){status(e.message)}renderProfile();})();
+
 
 $('contactScan').onclick=async()=>{
  const button=$('contactScan'),results=$('contactResults'),label=$('contactState');
@@ -57,3 +59,105 @@ $('contactScan').onclick=async()=>{
  }
  }catch(e){label.textContent=e.message||'Unable to inspect this public posting.'}finally{button.disabled=false;button.textContent='Find hiring contacts'}
 };
+
+let autoPlan=null,autoTabId=null,autoFile=null,autoBusy=false,autoAttemptKey='';
+const autoStatus=s=>$('autoStatus').textContent=s;
+async function eligibleTab(){
+ const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id||!tab.url)throw Error('Open an actual public employer application.');
+ const u=new URL(tab.url);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname)&&u.pathname==='/practice-apply'))throw Error('Use an HTTPS public employer form.');return tab;
+}
+function clearAutoPlan(){autoPlan=null;autoTabId=null;$('autoReviewFields').replaceChildren();$('autoApproval').checked=false;$('autoApprovalBox').hidden=true;$('autoJob').textContent='';$('autoMissing').textContent='';$('autoSubmit').disabled=true}
+function selection(){
+ if(!autoPlan)return {choices:[],missing:[]};
+ const choices=[...$('autoReviewFields').querySelectorAll('input[data-i]')].filter(x=>x.value.trim()).map(x=>{const r=autoPlan.records.find(r=>r.i===Number(x.dataset.i));return {i:r.i,fingerprint:r.fingerprint,value:x.value.trim()}});
+ let missing=autoPlan.records.filter(r=>r.required&&r.blank&&!choices.some(c=>c.i===r.i)&&!(r.resume&&autoFile&&autoPlan.records.filter(x=>x.resume&&x.blank).length===1));
+ return {choices,missing};
+}
+function refreshAuto(){
+ const {missing}=selection();$('autoMissing').textContent=missing.length?'Required answers need your attention: '+missing.map(r=>r.label).join(', ')+'. Complete unsupported questions on the employer page and inspect again.':autoPlan?'All detected required fields can be satisfied. Review existing values and any optional fields first.':'';
+ $('autoSubmit').disabled=autoBusy||!autoPlan||missing.length>0||!$('autoApproval').checked||(!$('autoPermitted').checked&&!autoPlan.isPractice);
+}
+$('autoResume').onchange=()=>{
+ const f=$('autoResume').files[0];autoFile=null;
+ if(f){if(!/\.(pdf|docx)$/i.test(f.name)||!f.size||f.size>5*1024*1024){$('autoResume').value='';autoStatus('Select a PDF or DOCX of 5 MB or less.')}else autoFile=f}
+ $('autoResumeState').textContent=autoFile?autoFile.name+' · '+Math.ceil(autoFile.size/1024)+' KB (not uploaded yet)':'No résumé selected; existing employer-page attachment may be used.';
+ $('autoApproval').checked=false;refreshAuto();
+};
+$('autoApproval').onchange=refreshAuto;
+$('autoPermitted').onchange=()=>{clearAutoPlan();refreshAuto()};
+$('autoCustom').onchange=()=>{clearAutoPlan();refreshAuto()};
+async function getLedger(){const data=await chrome.storage.local.get('jobpilotAttempts');return data.jobpilotAttempts&&typeof data.jobpilotAttempts==='object'?data.jobpilotAttempts:{}}
+async function updateAttempt(key,record){const ledger=await getLedger();ledger[key]=record;const entries=Object.entries(ledger).sort((a,b)=>String(b[1].at).localeCompare(String(a[1].at))).slice(0,200);await chrome.storage.local.set({jobpilotAttempts:Object.fromEntries(entries)})}
+function renderAttempt(record){
+ if(!record)return;
+ autoStatus(record.status==='confirmed'?'Application confirmed: '+record.evidence:record.status==='blocked'?'No submission triggered: '+record.evidence:'Submission status unknown. Check the employer’s confirmation page or email before retrying.');
+ $('autoReset').hidden=record.status!=='unknown';
+}
+async function inspectAuto(){
+ clearAutoPlan();autoBusy=true;$('autoInspect').disabled=true;autoStatus('Inspecting selected employer application…');
+ try{
+ const tab=await eligibleTab(),u=new URL(tab.url),custom=$('autoCustom').checked?u.hostname.toLowerCase():'',key=applicationKey(tab.url);
+ if(!key)throw Error('The job URL is invalid.');
+ const existing=(await getLedger())[key];autoAttemptKey=key;
+ if(existing&&existing.status!=='blocked'){renderAttempt(existing);return}
+ const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:autoApplyAction,args:['inspect',{approvedHost:custom,permitted:$('autoPermitted').checked}]});
+ if(!result||result.status!=='ready'){if(result?.status==='confirmed'){autoStatus('This page already displays a submission confirmation. Do not submit again.');return}throw Error(result?.error||'Unsupported form.')}
+ autoPlan=result;autoTabId=tab.id;autoPlan.approvedHost=custom;autoPlan.key=key;
+ $('autoJob').textContent=(result.isPractice?'Practice only · ':result.host+' · ')+result.title;
+ for(const r of result.records){
+  const row=document.createElement('div');row.className='auto-field';const heading=document.createElement('b');heading.textContent=r.label+(r.required?' (required)':' (optional)');row.append(heading);
+  if(r.blank&&r.key){const input=document.createElement('input');input.type='text';input.value=profile?.[r.key]||'';input.dataset.i=String(r.i);input.maxLength=Math.min(r.maxLength||3000,3000);input.addEventListener('input',()=>{$('autoApproval').checked=false;refreshAuto()});row.append(input)}
+  else{const text=document.createElement('small');text.textContent=r.existing?'Already on page: '+r.existing:r.resume?'Attach the selected résumé above':r.required&&r.blank?'Answer this field manually on the employer page.':r.type==='radio'&&!r.blank?'Not selected; this question is already answered.':'Left as-is (not inferred).';row.append(text)}
+  $('autoReviewFields').append(row);
+ }
+ $('autoApprovalBox').hidden=false;autoStatus('Review complete. No application has been submitted yet.');
+ }catch(e){autoStatus(e.message||'Could not inspect the form.')}finally{autoBusy=false;$('autoInspect').disabled=false;refreshAuto()}
+}
+$('autoInspect').onclick=inspectAuto;
+function toBase64(bytes){let result='';for(let i=0;i<bytes.length;i+=32768)result+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(result)}
+async function verifyAttempt(){
+ const key=autoAttemptKey;if(!key)return autoStatus('No application attempt to verify in this popup.');
+ const record=(await getLedger())[key];if(!record||record.status!=='unknown')return renderAttempt(record);
+ try{const tab=await eligibleTab();if(tab.id!==record.tabId)throw Error('Return to the exact employer tab used for this application.');const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:autoApplyAction,args:['verify',{origin:record.origin,approvedHost:record.approvedHost,permitted:true}]});
+ if(result?.status==='confirmed'){record.status='confirmed';record.evidence=result.evidence;record.confirmedAt=new Date().toISOString();await updateAttempt(key,record)}renderAttempt(record)
+ }catch(e){autoStatus('Not confirmed: '+e.message+'. Check manually; no retry performed.')}
+}
+$('autoVerify').onclick=async()=>{if(!autoAttemptKey){try{const tab=await eligibleTab();const records=Object.entries(await getLedger()).filter(([k,v])=>v.tabId===tab.id&&v.status==='unknown');if(records.length===1)autoAttemptKey=records[0][0];else autoAttemptKey=applicationKey(tab.url)}catch{}}await verifyAttempt()};
+$('autoSubmit').onclick=async()=>{
+ if(autoBusy||!autoPlan||!$('autoApproval').checked)return;
+ const plan=autoPlan,{choices,missing}=selection();if(missing.length)return refreshAuto();
+ if(!confirm('Submit one real application to '+plan.title+' at '+plan.host+' with the reviewed answers'+(autoFile?' and '+autoFile.name:'')+'? '+(plan.isPractice?'Practice page only; no employer receives anything.':'This action may send your personal information to this employer.')))return;
+ autoBusy=true;refreshAuto();$('autoInspect').disabled=true;autoStatus('Preparing reviewed application…');
+ let claimed=false;
+ try{
+ const tab=await eligibleTab();if(tab.id!==autoTabId||tab.url!==plan.url)throw Error('The job tab changed. Inspect again.');
+ if(!navigator.locks?.request)throw Error('This browser cannot safely lock the job against duplicate applications. Use manual autofill.');
+ await navigator.locks.request('jobpilot-apply:'+plan.key,async()=>{
+  const existing=(await getLedger())[plan.key];if(existing&&existing.status!=='blocked'){renderAttempt(existing);return}
+  const record={key:plan.key,url:plan.url,title:plan.title,origin:plan.origin,approvedHost:plan.approvedHost,tabId:tab.id,at:new Date().toISOString(),status:'unknown',practice:plan.isPractice,evidence:'Attempt reserved; no confirmation yet.'};
+  let resume=null;if(autoFile){const bytes=new Uint8Array(await autoFile.arrayBuffer());resume={name:autoFile.name,type:autoFile.name.toLowerCase().endsWith('.pdf')?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',base64:toBase64(bytes)}}
+  await updateAttempt(plan.key,record);claimed=true;autoAttemptKey=plan.key;
+  autoStatus('Filling and submitting the reviewed application…');
+  try{
+   const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:autoApplyAction,args:['submit',{expectedUrl:plan.url,signature:plan.signature,approvedHost:plan.approvedHost,permitted:true,confirmed:true,choices,resume}]});
+   if(result?.status==='blocked'){record.status='blocked';record.evidence=result.error;await updateAttempt(plan.key,record);clearAutoPlan();renderAttempt(record);return}
+   if(result?.status==='confirmed'){record.status='confirmed';record.evidence=result.evidence;record.confirmedAt=new Date().toISOString();await updateAttempt(plan.key,record);clearAutoPlan();renderAttempt(record);return}
+   record.evidence=result?.evidence||result?.error||'Submission initiated; result not yet visible.';await updateAttempt(plan.key,record);clearAutoPlan();autoStatus('Submit triggered once. Checking for an employer confirmation…');
+  }catch(e){record.evidence='Browser changed or response lost during submit; delivery uncertain.';await updateAttempt(plan.key,record);clearAutoPlan();renderAttempt(record)}
+ });
+ if(claimed){await new Promise(r=>setTimeout(r,1200));await verifyAttempt()}
+ }catch(e){autoStatus(claimed?'Delivery uncertain; check confirmation before retrying.':e.message||'No application initiated.')}
+ finally{autoBusy=false;$('autoInspect').disabled=false;refreshAuto();}
+};
+$('autoReset').onclick=async()=>{
+ if(!autoAttemptKey)return;const record=(await getLedger())[autoAttemptKey];if(record?.status!=='unknown')return;
+ if(!confirm('I checked the employer page and my email and confirmed no application was submitted. Clear this unresolved attempt?'))return;
+ record.status='blocked';record.evidence='User explicitly confirmed no application was sent.';await updateAttempt(autoAttemptKey,record);$('autoReset').hidden=true;clearAutoPlan();autoStatus('Record cleared for a fresh inspection; no retry was made.');
+};
+$('autoExport').onclick=async()=>{
+ const records=Object.values(await getLedger()).filter(x=>x.status==='confirmed'&&!x.practice).map(x=>({url:x.url,title:x.title,confirmedAt:x.confirmedAt,evidence:x.evidence}));
+ if(!records.length)return autoStatus('No confirmed real application receipts to export.');
+ const url=URL.createObjectURL(new Blob([JSON.stringify({format:'jobpilot-application-receipts-v1',receipts:records},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='jobpilot-application-receipts.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);autoStatus(records.length+' confirmed receipts exported. Import them into JobPilot Apply assistant.');
+};
+
+(async()=>{try{const saved=await chrome.storage.local.get('jobpilotProfile');if(saved.jobpilotProfile)profile=sanitized(saved.jobpilotProfile);}catch(e){status(e.message)}renderProfile();})();

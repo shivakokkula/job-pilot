@@ -15,3 +15,12 @@ Permissions: activeTab, scripting, storage. We inspect a page only on your click
 ## Version 0.2: Find hiring contacts
 
 On a public employer job page, open JobPilot and click **Find hiring contacts**. No résumé profile import is needed for this feature. Supported public ATS domains work directly; for a custom employer career page, verify its domain and use the dedicated checkbox. The extension reads only visible text and links in the active tab; it excludes form fields, hidden content, account/navigation pages and unsupported job portals. It displays explicitly published recruiting emails/phone/WhatsApp and professional/social links, distinguishes hiring contacts from general company pages, and offers copy/open actions. No results means no eligible detail was found, not that the employer has no contacts. No data is uploaded or saved by this scan, and it never sends a message or calls a number. Re-download and replace the unpacked extension folder, then click Reload on chrome://extensions.
+
+
+## Version 0.3: One-click auto-apply
+
+Open the selected real employer's actual public single-step form, confirm employer permission, select your PDF/DOCX résumé (5 MB max) and click Inspect for auto-apply. Import your reviewed profile first, or enter the supported known fields in the preview. Complete unsupported required answers manually on the employer page, then inspect again. Review all proposed and existing answers plus attachment, and authorize exactly one submission. Click Auto-apply to this job: the extension fills, attaches, validates and activates the normal final Submit button once.
+
+No background crawling, credential collection, CAPTCHA bypass or guessed legal/demographic answers. Multi-step and private account forms are excluded; not every Lever, Greenhouse or Ashby form qualifies. Any visible challenge, changed form, unresolved requirement or unverified destination prevents submission. Use manual autofill when blocked.
+
+Only explicit employer confirmation counts as success. Unknown attempts are retained to avoid duplicate submits; check the employer confirmation page/email before clearing a failed attempt. Export confirmed receipts into JobPilot's Apply assistant. The résumé is selected in the popup and stays local until the reviewed employer receives it; the attempt ledger stores only job metadata and confirmation status. Re-download v0.3 and Reload the unpacked extension in chrome://extensions.
