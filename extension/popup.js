@@ -1,3 +1,5 @@
+import {collectVisibleContacts} from './visible-contacts.js';
+import {extractContacts} from './contact-parser.js';
 import {portalAction} from './form.js';
 const $=id=>document.getElementById(id);
 const keys=['name','email','phone','experience','target','notice','currentLocation','summary','skills','linkedin','github','portfolio','currentTitle','currentEmployer','firstName','lastName'];
@@ -33,3 +35,25 @@ $('fill').onclick=async()=>{if(!scan)return;try{
  resetScan();status(done+' field(s) filled; '+(result.results.length-done)+' skipped. Check all answers, attach your résumé and submit yourself. Inspect next steps again.');
  }catch(e){status(e.message);$('fill').disabled=false;}};
 (async()=>{try{const saved=await chrome.storage.local.get('jobpilotProfile');if(saved.jobpilotProfile)profile=sanitized(saved.jobpilotProfile);}catch(e){status(e.message)}renderProfile();})();
+
+$('contactScan').onclick=async()=>{
+ const button=$('contactScan'),results=$('contactResults'),label=$('contactState');
+ button.disabled=true;button.textContent='Scanning active job…';label.textContent='Reading visible employer-published contacts only…';results.replaceChildren();
+ try{
+ const tab=await activeTab(),host=new URL(tab.url).hostname.toLowerCase(),custom=$('contactCustom').checked?host:'';
+ if(custom&&!confirm('Read public contact information on '+host+'?'))throw Error('Cancelled.');
+ const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:collectVisibleContacts,args:[custom]});
+ if(!result||result.error)throw Error(result?.error||'No public posting content available.');
+ const items=extractContacts(result);
+ label.textContent=items.length?items.length+' published contact or social link(s). Check their purpose before contacting.':'No hiring contacts or professional links were published in the visible page. No details were guessed.';
+ for(const item of items){
+  const row=document.createElement('div');row.className='contact-row';
+  const title=document.createElement('b');title.textContent=item.label;
+  const value=document.createElement(item.type==='linkedin'||item.type==='social'||item.type==='whatsapp'?'a':'span');value.textContent=item.value;
+  if(value.tagName==='A'){value.href=item.value;value.target='_blank';value.rel='noopener noreferrer'}
+  const source=document.createElement('small');source.textContent='Source: '+result.host+' · '+(item.eligible?'Hiring contact stated on page':'General channel; do not assume referral access');
+  const copy=document.createElement('button');copy.textContent='Copy';copy.onclick=async()=>{try{await navigator.clipboard.writeText(item.value);label.textContent='Copied '+item.type+'.'}catch{label.textContent='Select and copy the displayed value manually.'}};
+  row.append(title,value,source,copy);results.append(row);
+ }
+ }catch(e){label.textContent=e.message||'Unable to inspect this public posting.'}finally{button.disabled=false;button.textContent='Find hiring contacts'}
+};

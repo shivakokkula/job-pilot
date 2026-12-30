@@ -11,7 +11,7 @@ const files={
  '/assets/fflate-license.txt':'node_modules/fflate/LICENSE'
 };
 const assets=Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k,v])=>[k,await readFile(path(v),'utf8')])));
-const extensionFiles=['manifest.json','popup.html','popup.js','form.js','README.md'];
+const extensionFiles=['manifest.json','popup.html','popup.js','form.js','contact-parser.js','visible-contacts.js','README.md'];
 const zip=zipSync(Object.fromEntries(await Promise.all(extensionFiles.map(async name=>[name,new Uint8Array(await readFile(path('extension/'+name)))]))));
 assets['/assets/jobpilot-autofill.zip']=Buffer.from(zip).toString('base64');
 const target=path('worker/resume-assets.generated.js');

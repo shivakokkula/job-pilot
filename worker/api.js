@@ -1,3 +1,4 @@
+import {lookupJobContacts,scrapeJobContacts} from './job-contacts.js';
 import {sanitizeOutreach,gmailConfigured,startGmail,finishGmail,disconnectGmail,sendReviewedEmail} from './outreach.js';
 import {PROVIDERS,MAX_SOURCES,smartDetail} from './jobs.js';
 import {sanitizeCareer,careerContext,starterRoadmap,guidedAnswer,callGemini,DEFAULT_MODEL} from './career.js';
@@ -124,6 +125,19 @@ export async function handleApi(req,env,services){
  if(path==='/api/smart-detail'&&method==='GET'){
   if(!await limit(db,'detail:'+u.id,60,3600000))return json({error:'Hourly detail limit reached'},429);
   const u=new URL(req.url);try{return json(await smartDetail(u.searchParams.get('token')||'',u.searchParams.get('id')||''))}catch(e){return json({error:str(e.message,160)},502)}
+ }
+ if(path==='/api/job-contacts'&&method==='POST'){
+  if(!await limit(db,'job-contacts:'+u.id,20,3600000))return json({error:'Hourly contact lookup limit reached.'},429);
+  const d=await body(req,8000);
+  try{return json(await lookupJobContacts(str(d.provider,30),str(d.token,80),str(d.posting,1200)))}catch(e){return json({error:str(e.message,200)},502)}
+ }
+ if(path==='/api/page-contacts'&&method==='POST'){
+  const row=await first(db,'SELECT state FROM workspaces WHERE user_id=?',u.id);
+  if(!row||!JSON.parse(row.state)?.config?.firecrawl)return json({error:'Enable optional Firecrawl in Live sources first.'},403);
+  if(!await limit(db,'page-contacts:'+u.id,8,DAY))return json({error:'Daily public-page lookup limit reached.'},429);
+  const d=await body(req,8000);
+  if(d.reviewed!==true)return json({error:'Confirm the public page lookup and possible Firecrawl credit usage.'},400);
+  try{return json(await scrapeJobContacts({url:str(d.url,3000),key:str(d.key,260)||env.FIRECRAWL_API_KEY}))}catch(e){return json({error:str(e.message,200)},502)}
  }
  if(path==='/api/web-search'&&method==='POST'){
   const row=await first(db,'SELECT state FROM workspaces WHERE user_id=?',u.id);if(!row||!JSON.parse(row.state)?.config?.firecrawl)return json({error:'Enable Firecrawl in Live sources first.'},403);

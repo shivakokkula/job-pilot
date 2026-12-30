@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "JobPilot Application Autofill",
-  "version": "0.1.0",
-  "description": "Review and fill known résumé details on employer application forms. You submit each application yourself.",
+  "name": "JobPilot Autofill & Hiring Contacts",
+  "version": "0.2.0",
+  "description": "Review résumé autofill and find public hiring contacts on the active employer vacancy. You submit and message yourself.",
   "permissions": ["activeTab", "scripting", "storage"],
   "action": {"default_title": "JobPilot Autofill", "default_popup": "popup.html"},
   "minimum_chrome_version": "102"
