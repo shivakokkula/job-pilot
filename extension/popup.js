@@ -1,3 +1,4 @@
+import {profileKeys,compatible,memoryKey,localSuggestions,suggestWithAI} from './adaptive.js';
 import {autoApplyAction} from './auto-apply.js';
 import {applicationKey} from './application-key.js';
 import {collectVisibleContacts} from './visible-contacts.js';
@@ -18,7 +19,7 @@ function renderProfile(){$('profileState').textContent=profile?'Loaded: '+(profi
 async function save(){await chrome.storage.local.set({jobpilotProfile:profile});renderProfile();}
 $('file').addEventListener('change',async()=>{try{const f=$('file').files[0];if(!f||f.size>200000)throw Error('Select a JobPilot autofill profile JSON (under 200 KB).');let data=JSON.parse(await f.text());if(data.format!=='jobpilot-autofill-v1')throw Error('Export the profile from JobPilot Apply assistant, not the full account backup.');profile=sanitized(data.profile);await save();status('Imported. Confirm given and family names before filling.');}catch(e){status(e.message)}finally{$('file').value='';}});
 $('saveNames').onclick=async()=>{if(!profile)return;profile.firstName=$('first').value.trim();profile.lastName=$('last').value.trim();await save();status('Names saved.')};
-$('clear').onclick=async()=>{await chrome.storage.local.remove('jobpilotProfile');profile=null;renderProfile();status('Local profile deleted.')};
+$('clear').onclick=async()=>{await chrome.storage.local.remove(['jobpilotProfile','jobpilotMappings']);mappingMemory={};profile=null;renderProfile();status('Local profile deleted.')};
 async function activeTab(){const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id||!tab.url?.startsWith('https://'))throw Error('Open a supported HTTPS employer application tab first.');return tab;}
 $('scan').onclick=async()=>{resetScan();status('Inspecting active application…');$('scan').disabled=true;try{
  const tab=await activeTab();customHost=$('custom').checked?new URL(tab.url).hostname.toLowerCase():'';if(customHost&&!confirm('Inspect this employer domain? '+customHost))throw Error('Cancelled.');const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:portalAction,args:['scan',[],'',customHost]});if(result.error)throw Error(result.error);scan=result;tabId=tab.id;
@@ -60,22 +61,22 @@ $('contactScan').onclick=async()=>{
  }catch(e){label.textContent=e.message||'Unable to inspect this public posting.'}finally{button.disabled=false;button.textContent='Find hiring contacts'}
 };
 
-let autoPlan=null,autoTabId=null,autoFile=null,autoBusy=false,autoAttemptKey='';
+let autoPlan=null,autoTabId=null,autoFile=null,autoBusy=false,autoAttemptKey='',mappingMemory={},aiBusy=false;
 const autoStatus=s=>$('autoStatus').textContent=s;
 async function eligibleTab(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id||!tab.url)throw Error('Open an actual public employer application.');
  const u=new URL(tab.url);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname)&&u.pathname==='/practice-apply'))throw Error('Use an HTTPS public employer form.');return tab;
 }
-function clearAutoPlan(){autoPlan=null;autoTabId=null;$('autoReviewFields').replaceChildren();$('autoApproval').checked=false;$('autoApprovalBox').hidden=true;$('autoJob').textContent='';$('autoMissing').textContent='';$('autoSubmit').disabled=true}
+function clearAutoPlan(){$('smartAI').disabled=true;autoPlan=null;autoTabId=null;$('autoReviewFields').replaceChildren();$('autoApproval').checked=false;$('autoApprovalBox').hidden=true;$('autoJob').textContent='';$('autoMissing').textContent='';$('autoSubmit').disabled=true}
 function selection(){
  if(!autoPlan)return {choices:[],missing:[]};
- const choices=[...$('autoReviewFields').querySelectorAll('input[data-i]')].filter(x=>x.value.trim()).map(x=>{const r=autoPlan.records.find(r=>r.i===Number(x.dataset.i));return {i:r.i,fingerprint:r.fingerprint,value:x.value.trim()}});
+ const choices=[...$('autoReviewFields').querySelectorAll('[data-i]')].filter(x=>x.value.trim()).map(x=>{const r=autoPlan.records.find(r=>r.i===Number(x.dataset.i));return {i:r.i,fingerprint:r.fingerprint,value:x.value.trim()}});
  let missing=autoPlan.records.filter(r=>r.required&&r.blank&&!choices.some(c=>c.i===r.i)&&!(r.resume&&autoFile&&autoPlan.records.filter(x=>x.resume&&x.blank).length===1));
  return {choices,missing};
 }
 function refreshAuto(){
  const {missing}=selection();$('autoMissing').textContent=missing.length?'Required answers need your attention: '+missing.map(r=>r.label).join(', ')+'. Complete unsupported questions on the employer page and inspect again.':autoPlan?'All detected required fields can be satisfied. Review existing values and any optional fields first.':'';
- $('autoSubmit').disabled=autoBusy||!autoPlan||missing.length>0||!$('autoApproval').checked||(!$('autoPermitted').checked&&!autoPlan.isPractice);
+ $('autoSubmit').disabled=autoBusy||aiBusy||!autoPlan||missing.length>0||!$('autoApproval').checked||(!$('autoPermitted').checked&&!autoPlan.isPractice);
 }
 $('autoResume').onchange=()=>{
  const f=$('autoResume').files[0];autoFile=null;
@@ -93,6 +94,60 @@ function renderAttempt(record){
  autoStatus(record.status==='confirmed'?'Application confirmed: '+record.evidence:record.status==='blocked'?'No submission triggered: '+record.evidence:'Submission status unknown. Check the employer’s confirmation page or email before retrying.');
  $('autoReset').hidden=record.status!=='unknown';
 }
+function reviewedChange(){$('autoApproval').checked=false;refreshAuto()}
+function setSmartMapping(r,input,selector,source,key,reason){
+ if(!compatible(r,key,profile))return;
+ selector.value=key;input.value=profile[key];source.textContent=reason+' · '+key;reviewedChange();
+}
+function renderAutoRows(plan,suggestions){
+ for(const r of plan.records){
+  const row=document.createElement('div');row.className='auto-field';const heading=document.createElement('b');heading.textContent=r.label+(r.required?' (required)':' (optional)');row.append(heading);
+  if(r.blank&&(r.key||r.adaptable)){
+   const input=document.createElement(r.type==='select-one'?'select':'input');input.dataset.i=String(r.i);
+   if(r.type==='select-one'){
+    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='Choose an employer option';input.append(placeholder);
+    for(const option of r.options||[]){const el=document.createElement('option');el.value=option.value;el.textContent=option.label||option.value;input.append(el)}
+   }else{input.type='text';input.value=profile?.[r.key]||'';input.maxLength=Math.min(r.maxLength||3000,3000)}
+   input.addEventListener('input',reviewedChange);input.addEventListener('change',reviewedChange);row.append(input);
+   if(!r.key&&r.type!=='select-one'&&profile){
+    const selector=document.createElement('select');selector.dataset.mapping=String(r.i);
+    const first=document.createElement('option');first.textContent='Choose a fact from your profile (optional)';first.value='';selector.append(first);
+    for(const key of profileKeys.filter(k=>compatible(r,k,profile))){const opt=document.createElement('option');opt.value=key;opt.textContent=key.replace(/([A-Z])/g,' $1');selector.append(opt)}
+    const source=document.createElement('small');source.dataset.source=String(r.i);source.textContent='No inferred answer. Type or choose a verified fact.';
+    const learn=document.createElement('button');learn.textContent='Remember mapping';learn.type='button';learn.onclick=async()=>{
+     const key=selector.value;if(!compatible(r,key,profile)||input.value.trim()!==profile[key].trim())return autoStatus('Choose a profile fact without editing its value to remember this exact question.');
+     const id=memoryKey(r);if(!id)return;
+     mappingMemory[id]=key;mappingMemory=Object.fromEntries(Object.entries(mappingMemory).slice(-200));await chrome.storage.local.set({jobpilotMappings:mappingMemory});source.textContent='Saved this exact question → '+key+' on this device.';reviewedChange();
+    };
+    selector.onchange=()=>{if(selector.value)setSmartMapping(r,input,selector,source,selector.value,'Manually selected fact');else{input.value='';source.textContent='No selected profile fact.';reviewedChange()}};
+    row.append(selector,source,learn);
+    if(suggestions[r.i])setSmartMapping(r,input,selector,source,suggestions[r.i].key,suggestions[r.i].source);
+   }else if(r.key){const note=document.createElement('small');note.textContent='Profile field: '+r.key;row.append(note)}
+  }else{const note=document.createElement('small');note.textContent=r.existing?'Already on page: '+r.existing:r.resume?'Attach the selected résumé above':r.required&&r.blank?'Answer this field manually on the employer page.':'Left as-is (not inferred).';row.append(note)}
+  $('autoReviewFields').append(row);
+ }
+}
+$('smartAI').onclick=async()=>{
+ if(!autoPlan||!profile||aiBusy)return;
+ const plan=autoPlan;aiBusy=true;$('smartAI').disabled=true;$('smartAI').textContent='Analyzing fields…';$('smartState').textContent='Checking on-device AI availability. First use may download a model.';reviewedChange();
+ try{
+  const pending=plan.records.filter(r=>!$('autoReviewFields').querySelector('[data-i="'+r.i+'"]')?.value.trim());
+  const response=await suggestWithAI(pending,profile);
+  if(autoPlan!==plan)return;
+  let count=0;
+  for(const [i,m] of Object.entries(response.suggestions)){
+   const input=$('autoReviewFields').querySelector('[data-i="'+i+'"]'),selector=$('autoReviewFields').querySelector('[data-mapping="'+i+'"]'),source=$('autoReviewFields').querySelector('[data-source="'+i+'"]'),r=plan.records.find(x=>x.i===Number(i));
+   if(!input||input.value.trim()||!selector||!source)continue;
+   setSmartMapping(r,input,selector,source,m.key,m.source);count++;
+  }
+  $('smartState').textContent=response.message+(count?' '+count+' blank field(s) updated.':'');
+ }catch{$('smartState').textContent='AI unavailable. Continue with local matching or manual values.'}
+ finally{aiBusy=false;$('smartAI').textContent='Suggest with on-device AI';$('smartAI').disabled=!autoPlan||!profile;refreshAuto()}
+};
+$('clearMappings').onclick=async()=>{
+ if(!confirm('Forget all locally learned field-to-profile mappings?'))return;
+ await chrome.storage.local.remove('jobpilotMappings');mappingMemory={};clearAutoPlan();$('smartState').textContent='Learned mappings removed. Inspect again.';
+};
 async function inspectAuto(){
  clearAutoPlan();autoBusy=true;$('autoInspect').disabled=true;autoStatus('Inspecting selected employer application…');
  try{
@@ -104,12 +159,10 @@ async function inspectAuto(){
  if(!result||result.status!=='ready'){if(result?.status==='confirmed'){autoStatus('This page already displays a submission confirmation. Do not submit again.');return}throw Error(result?.error||'Unsupported form.')}
  autoPlan=result;autoTabId=tab.id;autoPlan.approvedHost=custom;autoPlan.key=key;
  $('autoJob').textContent=(result.isPractice?'Practice only · ':result.host+' · ')+result.title;
- for(const r of result.records){
-  const row=document.createElement('div');row.className='auto-field';const heading=document.createElement('b');heading.textContent=r.label+(r.required?' (required)':' (optional)');row.append(heading);
-  if(r.blank&&r.key){const input=document.createElement('input');input.type='text';input.value=profile?.[r.key]||'';input.dataset.i=String(r.i);input.maxLength=Math.min(r.maxLength||3000,3000);input.addEventListener('input',()=>{$('autoApproval').checked=false;refreshAuto()});row.append(input)}
-  else{const text=document.createElement('small');text.textContent=r.existing?'Already on page: '+r.existing:r.resume?'Attach the selected résumé above':r.required&&r.blank?'Answer this field manually on the employer page.':r.type==='radio'&&!r.blank?'Not selected; this question is already answered.':'Left as-is (not inferred).';row.append(text)}
-  $('autoReviewFields').append(row);
- }
+ const suggestions=localSuggestions(result.records,profile,mappingMemory);
+ renderAutoRows(result,suggestions);
+ $('smartAI').disabled=!profile||!result.records.some(r=>r.blank&&r.adaptable&&!r.key&&r.type!=='select-one');
+ $('smartState').textContent=Object.keys(suggestions).length+' local question mapping(s) found. Optional Chrome AI can suggest mappings for unfamiliar text fields; no profile values are sent.';
  $('autoApprovalBox').hidden=false;autoStatus('Review complete. No application has been submitted yet.');
  }catch(e){autoStatus(e.message||'Could not inspect the form.')}finally{autoBusy=false;$('autoInspect').disabled=false;refreshAuto()}
 }
@@ -160,4 +213,4 @@ $('autoExport').onclick=async()=>{
  const url=URL.createObjectURL(new Blob([JSON.stringify({format:'jobpilot-application-receipts-v1',receipts:records},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='jobpilot-application-receipts.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);autoStatus(records.length+' confirmed receipts exported. Import them into JobPilot Apply assistant.');
 };
 
-(async()=>{try{const saved=await chrome.storage.local.get('jobpilotProfile');if(saved.jobpilotProfile)profile=sanitized(saved.jobpilotProfile);}catch(e){status(e.message)}renderProfile();})();
+(async()=>{try{const saved=await chrome.storage.local.get(['jobpilotProfile','jobpilotMappings']);if(saved.jobpilotMappings&&typeof saved.jobpilotMappings==='object')mappingMemory=saved.jobpilotMappings;if(saved.jobpilotProfile)profile=sanitized(saved.jobpilotProfile);}catch(e){status(e.message)}renderProfile();})();

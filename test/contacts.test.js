@@ -56,7 +56,7 @@ test('authenticated selected-job API and updated extension ZIP; Firecrawl stays 
  const reg=await call('/api/auth/register','POST',{name:'QA',email:'qa-contacts@example.invalid',password:'synthetic-password-only'});const cookie=reg.headers.get('set-cookie').split(';')[0];
  assert.equal((await call('/api/page-contacts','POST',{url:source,key:'fc-mocked-key-123',reviewed:true},cookie)).status,403);
  const r=await call('/assets/jobpilot-autofill.zip');const zip=unzipSync(new Uint8Array(await r.arrayBuffer()));
- assert.equal(JSON.parse(strFromU8(zip['manifest.json'])).version,'0.3.0');assert(zip['contact-parser.js']);assert(zip['visible-contacts.js']);assert.match(strFromU8(zip['popup.html']),/Find hiring contacts/);
+ assert.equal(JSON.parse(strFromU8(zip['manifest.json'])).version,'0.4.0');assert(zip['contact-parser.js']);assert(zip['visible-contacts.js']);assert.match(strFromU8(zip['popup.html']),/Find hiring contacts/);
  const html=await (await call('/')).text();assert.match(html,/Find contacts/);assert.match(html,/Use in referral draft/);
  }finally{db.close()}
 });

@@ -73,6 +73,14 @@ export async function autoApplyAction(mode,payload={}){
  const nodes=[...form.elements].filter(e=>visible(e)&&['INPUT','TEXTAREA','SELECT'].includes(e.tagName)&&!['button','submit','reset','image','hidden'].includes(e.type)).slice(0,200);
  if(nodes.some(e=>e.type==='password'||/\b(?:password|passcode|otp|security code|payment card|bank account)\b/i.test(normalize(labels(e)))))return {status:'blocked',error:'Sensitive credentials or payment controls were found. Do not auto-submit this page.'};
  if(nodes.length>=200)return {status:'blocked',error:'Complex form requires manual review.'};
+ // Adaptive mode is limited to blank, visible, editable text fields. The page
+ // itself rechecks eligibility when executing a reviewed action; no model can
+ // authorize a control or infer a sensitive answer.
+ const adaptableFor=(label,e,type)=>{
+  const context=normalize(label+' '+e.name+' '+e.id+' '+(e.getAttribute('autocomplete')||''));
+  return ['text','email','tel','url','number','textarea','select-one'].includes(type)&&!e.readOnly&&label.length>1&&
+   !/\b(?:password|passcode|pin|otp|captcha|security|secret|token|national|aadhaar|passport|ssn|social security|birth|birthday|age|gender|sex|race|ethnicity|religion|caste|disability|veteran|criminal|citizenship|visa|sponsorship|immigration|right to work|eligible to work|work authorization|authorisation|authorization|authorised|authorized|consent|agree|agreement|signature|attest|certify|declaration|salary history|current salary|current ctc|bank|credit card|reference|referral|home address|street address|postal address|mailing address|residential address|postal|zip|emergency|medical|health|marital|dependents|tax|insurance|clearance|background check|previous|former|supervisor|confirm|verify|re enter|country code|dial code)\b/.test(context);
+ };
  const recordFor=(e,i)=>{
   const label=labels(e),type=e.tagName==='TEXTAREA'?'textarea':e.type||'text';
   const required=!!(e.required||e.getAttribute('aria-required')==='true'||/[*✱]$/.test(label)||type==='file'&&/\b(?:resume|résumé|cv|curriculum vitae)\b/i.test(label+' '+e.name));
@@ -80,9 +88,11 @@ export async function autoApplyAction(mode,payload={}){
   const existing=type==='file'?[...(e.files||[])].map(f=>f.name+' ('+f.size+' bytes)').join(', '):type==='checkbox'||type==='radio'?e.checked?String(e.value||'Checked'):'':String(e.value||'');
   const blank=type==='radio'?radioGroup.length?!radioGroup.some(x=>x.checked):!e.checked:type==='checkbox'?!e.checked:type==='file'?!(e.files?.length):!clean(existing);
   const resume=type==='file'&&/\b(?:resume|résumé|cv|curriculum vitae)\b/i.test(label+' '+e.name);
-  const key=['text','email','tel','url','number','textarea'].includes(type)&&!e.readOnly?keyFor(label,e):'';
-  const fingerprint=[i,e.name,e.id,label,type,required,e.getAttribute('accept')||'',e.maxLength||'',existing,blank].join('|');
-  return {i,label,type,required,existing,blank,resume,key,fingerprint,maxLength:e.maxLength>0?e.maxLength:null,accept:e.getAttribute('accept')||''};
+  const adaptable=adaptableFor(label,e,type);
+  const key=adaptable&&['text','email','tel','url','number','textarea'].includes(type)?keyFor(label,e):'';
+  const options=type==='select-one'?[...(e.options||[])].filter(o=>!o.disabled&&!o.hidden&&!o.parentElement?.disabled&&o.value).slice(0,100).map(o=>({value:String(o.value).slice(0,3000),label:clean(o.textContent).slice(0,240)})):[];
+  const fingerprint=JSON.stringify([i,e.name,e.id,label,type,required,e.getAttribute('accept')||'',e.maxLength||'',existing,blank,key,adaptable,options]);
+  return {i,label,type,required,existing,blank,resume,key,adaptable,options,fingerprint,maxLength:e.maxLength>0?e.maxLength:null,accept:e.getAttribute('accept')||''};
  };
  const records=nodes.map(recordFor);
  const visibleEmail=records.some(r=>r.type==='email'||r.key==='email'||/email/i.test(r.label));
@@ -98,8 +108,8 @@ export async function autoApplyAction(mode,payload={}){
  const proposed=new Map();
  for(const c of choices){
   const r=records.find(x=>x.i===c.i&&x.fingerprint===c.fingerprint);
-  if(!r||!r.blank||!r.key||!['text','email','tel','url','number','textarea'].includes(r.type)||proposed.has(r.i))return {status:'blocked',error:'A reviewed field changed, is unsupported, or is duplicated.'};
-  const value=String(c.value??'').trim();if(!value||value.length>3000||r.maxLength&&value.length>r.maxLength||r.type==='number'&&!/^\d+(?:\.\d+)?$/.test(value))return {status:'blocked',error:'Invalid reviewed value for '+r.label};
+  if(!r||!r.blank||!(r.key||r.adaptable)||!['text','email','tel','url','number','textarea','select-one'].includes(r.type)||proposed.has(r.i))return {status:'blocked',error:'A reviewed field changed, is unsupported, or is duplicated.'};
+  const value=String(c.value??'').trim();if(!value||value.length>3000||r.maxLength&&value.length>r.maxLength||r.type==='number'&&!/^\d+(?:\.\d+)?$/.test(value)||r.type==='select-one'&&!r.options.some(o=>o.value===value))return {status:'blocked',error:'Invalid reviewed value for '+r.label};
   proposed.set(r.i,value);
  }
  const resumeFields=records.filter(r=>r.resume&&r.blank);
@@ -118,7 +128,7 @@ export async function autoApplyAction(mode,payload={}){
  // The exact approved text fields and selected file are the only values populated.
  try{
  for(const [i,value] of proposed){
-  const e=nodes[i];const setter=Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value')?.set;
+  const e=nodes[i];const setter=Object.getOwnPropertyDescriptor(e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value')?.set;
   if(!setter)return {status:'blocked',error:'A field uses unsupported input controls.'};
   setter.call(e,value);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));
   if(e.value!==value)return {status:'blocked',error:'An employer field rejected the entered value; review the page.'};
@@ -137,6 +147,7 @@ export async function autoApplyAction(mode,payload={}){
  if(afterNodes.length!==nodes.length||afterNodes.some((e,i)=>e!==nodes[i]))return {status:'blocked',error:'Application fields changed after filling. Review and inspect again; no submission triggered.'};
  for(let i=0;i<nodes.length;i++){
   const before=records[i],after=recordFor(nodes[i],i);
+  if(before.label!==after.label||before.type!==after.type||before.required!==after.required||before.key!==after.key||before.adaptable!==after.adaptable||JSON.stringify(before.options)!==JSON.stringify(after.options))return {status:'blocked',error:'Question meaning or available choices changed after filling. Re-inspect before submitting.'};
   if(proposed.has(i)){if(after.existing!==proposed.get(i))return {status:'blocked',error:'An entered value changed unexpectedly. No submission triggered.'};}
   else if(i===resumeTarget){if(after.blank)return {status:'blocked',error:'Résumé did not remain attached. No submission triggered.'};}
   else if(before.existing!==after.existing||before.blank!==after.blank)return {status:'blocked',error:'An application answer changed after uploading/filling. Review again; no submission triggered.'};

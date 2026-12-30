@@ -10,23 +10,25 @@ class E{
  getAttribute(k){return this.attrs[k]??null}getClientRects(){return this.hidden?[]:[1]}closest(){return null}dispatchEvent(){return true}
 }
 class DT{constructor(){this.files=[];this.items={add:f=>this.files.push(f)}}}
-function fixture({captcha=false,unknown=false,formChange=false,method='post',host='jobs.lever.co',origin='https://jobs.lever.co'}={}){
+function fixture({captcha=false,unknown=false,adaptive=false,formChange=false,method='post',host='jobs.lever.co',origin='https://jobs.lever.co'}={}){
  const name=new E({id:'name',name:'name',required:true,labels:[{innerText:'Full name'}]});
  const email=new E({id:'email',name:'email',type:'email',required:true,labels:[{innerText:'Email address'}]});
  const phone=new E({id:'phone',name:'phone',type:'tel',required:true,labels:[{innerText:'Phone number'}]});
  const resume=new E({id:'resume',name:'resume',type:'file',required:true,attrs:{accept:'.pdf,application/pdf'},labels:[{innerText:'Resume'}]});
  const screening=new E({id:'visa',name:'Visa sponsorship',required:true,labels:[{innerText:'Will you require visa sponsorship?'}]});
+ const unfamiliar=new E({id:'q001',name:'q001',required:true,labels:[{innerText:'Where are you currently based?'}]});
+ const dropdown=new E({id:'q002',name:'q002',required:true,type:'select-one',tagName:'SELECT',labels:[{innerText:'Where did you hear about this opening?'}],options:[{value:'',textContent:'Choose'},{value:'career',textContent:'Career page'}]});
  let submitted=0,success=false;
  const final=new E({id:'send',type:'submit',tagName:'BUTTON',innerText:'Submit application',click(){submitted++;success=true}});
- const form=new E({tagName:'FORM',isConnected:true,attrs:{method,action:'/company/abc/apply'},elements:[name,email,phone,resume,...(unknown?[screening]:[]),final],querySelectorAll:()=>[],checkValidity(){return this.elements.every(e=>!e.required||(e.type==='file'?e.files?.length:!!e.value))}});
+ const form=new E({tagName:'FORM',isConnected:true,attrs:{method,action:'/company/abc/apply'},elements:[name,email,phone,resume,...(unknown?[screening]:[]),...(adaptive?[unfamiliar,dropdown]:[]),final],querySelectorAll:()=>[],checkValidity(){return this.elements.every(e=>!e.required||(e.type==='file'?e.files?.length:!!e.value))}});
  if(formChange)name.dispatchEvent=()=>{if(!form.elements.includes(screening))form.elements.splice(-1,0,screening)};
  const heading=new E({tagName:'H1',innerText:'Example Backend Engineer'});
  const successHeading=new E({tagName:'H2',innerText:'Application submitted'});
  const challenge=new E({tagName:'IFRAME'});
  globalThis.document={documentElement:{dataset:{}},title:'Employer application',getElementById:()=>null,querySelector:s=>s==='h1'?heading:null,querySelectorAll:s=>s==='form'?(success?[]:[form]):s.includes('iframe[src')?(captcha?[challenge]:[]):s.includes('h1')?(success?[successHeading]:[heading]):[]};
  globalThis.location={href:origin+'/company/abc/apply',hostname:host,origin,protocol:'https:',pathname:'/company/abc/apply',search:''};
- globalThis.getComputedStyle=()=>({visibility:'visible',display:'block'});globalThis.HTMLInputElement=E;globalThis.HTMLTextAreaElement=E;globalThis.DataTransfer=DT;
- return {name,email,phone,resume,screening,form,count:()=>submitted,cleanup(){for(const k of ['document','location','getComputedStyle','HTMLInputElement','HTMLTextAreaElement','DataTransfer'])delete globalThis[k]}};
+ globalThis.getComputedStyle=()=>({visibility:'visible',display:'block'});globalThis.HTMLInputElement=E;globalThis.HTMLTextAreaElement=E;globalThis.HTMLSelectElement=E;globalThis.DataTransfer=DT;
+ return {name,email,phone,resume,screening,unfamiliar,dropdown,form,count:()=>submitted,cleanup(){for(const k of ['document','location','getComputedStyle','HTMLInputElement','HTMLTextAreaElement','HTMLSelectElement','DataTransfer'])delete globalThis[k]}};
 }
 const file={name:'practice.pdf',type:'application/pdf',base64:btoa('%PDF-1.4 synthetic')};
 const fields={name:'Example Person',email:'candidate@example.invalid',phone:'1234567890'};
@@ -34,7 +36,7 @@ const approved=p=>({permitted:true,confirmed:true,expectedUrl:p.url,signature:p.
 test('auto-apply fills reviewed fields, attaches the selected résumé, activates native submit once and verifies confirmation',async()=>{
  const f=fixture();try{
  const p=await autoApplyAction('inspect',{permitted:true});assert.equal(p.status,'ready');assert.equal(f.count(),0);
- const result=await autoApplyAction('submit',approved(p));assert.equal(result.status,'initiated');assert.equal(f.count(),1);assert.equal(f.email.value,fields.email);assert.equal(f.resume.files[0].name,file.name);
+ const result=await autoApplyAction('submit',approved(p));assert.equal(result.status,'initiated',result.error);assert.equal(f.count(),1);assert.equal(f.email.value,fields.email);assert.equal(f.resume.files[0].name,file.name);
  const verified=await autoApplyAction('verify',{permitted:true,origin:p.origin});assert.equal(verified.status,'confirmed');
  const repeat=await autoApplyAction('submit',approved(p));assert.equal(repeat.status,'confirmed');assert.equal(f.count(),1);
  }finally{f.cleanup()}
@@ -60,5 +62,22 @@ test('practice application route is explicitly local simulation with no network 
  const page=await worker.fetch(new Request('https://jobpilot.test/practice-apply'),{});assert.equal(page.status,200);assert.match(await page.text(),/PRACTICE ONLY/);assert.match(page.headers.get('content-security-policy'),/form-action 'none'/);
  assert.equal((await worker.fetch(new Request('https://jobpilot.test/practice-apply/complete',{method:'POST'}),{})).status,404);
  const file=await worker.fetch(new Request('https://jobpilot.test/assets/jobpilot-autofill.zip'),{});const zip=unzipSync(new Uint8Array(await file.arrayBuffer())),manifest=JSON.parse(strFromU8(zip['manifest.json']));
- assert.equal(manifest.version,'0.3.0');assert.deepEqual(manifest.permissions,['activeTab','scripting','storage']);assert(zip['auto-apply.js']);assert.match(strFromU8(zip['popup.html']),/Auto-apply to this job/);assert.match(strFromU8(zip['auto-apply.js']),/submitter.click\(\)/);
+ assert.equal(manifest.version,'0.4.0');assert.deepEqual(manifest.permissions,['activeTab','scripting','storage']);assert(zip['auto-apply.js']);assert.match(strFromU8(zip['popup.html']),/Auto-apply to this job/);assert.match(strFromU8(zip['auto-apply.js']),/submitter.click\(\)/);
+});
+
+test('adaptive text and explicitly reviewed native dropdown submit, but forged sensitive answers and stale dropdown options do not',async()=>{
+ const f=fixture({adaptive:true});try{
+  const p=await autoApplyAction('inspect',{permitted:true});
+  const location=p.records.find(r=>r.label==='Where are you currently based?'),source=p.records.find(r=>r.type==='select-one');
+  assert.equal(location.key,'');assert.equal(location.adaptable,true);assert.equal(source.adaptable,true);
+  const auth=approved(p);auth.choices.push({i:location.i,fingerprint:location.fingerprint,value:'Mumbai'},{i:source.i,fingerprint:source.fingerprint,value:'career'});
+  const invalid={...auth,choices:auth.choices.map(c=>c.i===source.i?{...c,value:'forged'}:c)};
+  assert.equal((await autoApplyAction('submit',invalid)).status,'blocked');assert.equal(f.count(),0);
+  const outcome=await autoApplyAction('submit',auth);assert.equal(outcome.status,'initiated',outcome.error);assert.equal(f.count(),1);assert.equal(f.unfamiliar.value,'Mumbai');assert.equal(f.dropdown.value,'career');
+ }finally{f.cleanup()}
+ const blocked=fixture({unknown:true});try{
+  const p=await autoApplyAction('inspect',{permitted:true});const r=p.records.find(r=>/visa/.test(r.label));
+  assert.equal(r.adaptable,false);const auth=approved(p);auth.choices.push({i:r.i,fingerprint:r.fingerprint,value:'No'});
+  assert.equal((await autoApplyAction('submit',auth)).status,'blocked');assert.equal(blocked.count(),0);
+ }finally{blocked.cleanup()}
 });
