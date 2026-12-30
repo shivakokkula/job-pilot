@@ -1,10 +1,11 @@
-# JobPilot v2
+# JobPilot v2.1
 
 A multi-user career workspace with genuine company ATS feeds, configurable job scoring, optional Firecrawl web discovery, a private application pipeline, and reusable application answers.
 
 ## Quick start (Node.js)
-Requires Node.js 22.13+; no third-party npm dependencies. Node's SQLite module persists data.
+Requires Node.js 22.13+. Install locked dependencies before running; PDF.js and fflate are used for private client-side résumé extraction. Node's SQLite module persists data.
 ```bash
+npm ci --omit=optional
 npm test
 npm start
 ```
@@ -14,13 +15,14 @@ Open http://localhost:3000 and register a new account. Account data is persisted
 - Account registration, login, logout, password changes, and deletion; individual data isolation via authenticated sessions.
 - SQLite/D1 persistence, optimistic concurrency protection, export/import backup, and CSV/ICS downloads.
 - 23 preconfigured Greenhouse and Lever company job boards (subject to provider availability), plus custom board slugs. Fetch results live, inspect descriptions, open employer applications, and shortlist up to ten eligible matches.
+- Import a text-based PDF, DOCX, TXT, or pasted résumé in Profile & answers. Review editable candidate fields before saving; unrecognized fields stay unchanged. Extraction runs in your browser, raw files and text are not uploaded, and no AI key is needed. Scanned/image-only PDFs require OCR elsewhere or text paste.
 - Editable profile, preferred markets, skill-based fit score, eligibility evidence, remote/visa filters and reusable job-application answers.
 - Pipeline stages, application and follow-up dates, deadlines, interviewer/recruiter details, salary notes, conversion metrics, duplicate prevention, and editable introduction/follow-up drafts.
 - Firecrawl v2 web search is off by default. Turn it on under Live sources or Web search, enter your own API key for the session, then search. Results are labeled **unverified**; confirm openings on the employer website. No API key is saved. Search can consume the user's Firecrawl credits. Public ATS feeds don't require it.
 - Responsive UI; account data is server-stored, not browser-local. Old JobPilot browser data may be imported explicitly in Account.
 
 ## Deployment (self-hosted)
-Use a Node 22+ container or server with an HTTPS reverse proxy and a persistent volume for `DATABASE_FILE`.
+Install dependencies with `npm ci --omit=optional`. Use a Node 22+ container or server with an HTTPS reverse proxy and a persistent volume for `DATABASE_FILE`.
 ```bash
 NODE_ENV=production PUBLIC_ORIGIN=https://your-domain.example DATABASE_FILE=/var/lib/jobpilot/jobpilot.sqlite PORT=3000 npm start
 ```
@@ -40,4 +42,4 @@ npm test
 npm run build
 npm run validate
 ```
-Tests cover auth and unauthorized access, cookie attributes, cross-account state isolation, revision conflict, password change/logout/deletion, origin checks, safe workspace data validation, ATS normalization and mocked Firecrawl response parsing. Firecrawl live search needs a valid user key; tests don't spend credits.
+Tests cover résumé extraction and first-party assets, auth and unauthorized access, cookie attributes, cross-account state isolation, revision conflict, password change/logout/deletion, origin checks, safe workspace data validation, ATS normalization and mocked Firecrawl response parsing. Firecrawl live search needs a valid user key; tests don't spend credits.

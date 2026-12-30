@@ -9,3 +9,5 @@ data/
 !.env.example
 site.tar.gz
 .DS_Store
+
+worker/resume-assets.generated.js

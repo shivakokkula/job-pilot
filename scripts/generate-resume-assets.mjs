@@ -1,0 +1,14 @@
+import {readFile,writeFile} from 'node:fs/promises';
+const path = p=>new URL('../'+p,import.meta.url);
+const files={
+ '/assets/resume-client.js':'worker/resume-client.js',
+ '/assets/resume-parser.js':'worker/resume-parser.js',
+ '/assets/pdf.mjs':'node_modules/pdfjs-dist/build/pdf.min.mjs',
+ '/assets/pdf.worker.mjs':'node_modules/pdfjs-dist/build/pdf.worker.min.mjs',
+ '/assets/fflate.js':'node_modules/fflate/esm/browser.js',
+ '/assets/pdfjs-license.txt':'node_modules/pdfjs-dist/LICENSE',
+ '/assets/fflate-license.txt':'node_modules/fflate/LICENSE'
+};
+const assets=Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k,v])=>[k,await readFile(path(v),'utf8')])));
+const target=path('worker/resume-assets.generated.js');
+await writeFile(target,'// Generated from locked local dependencies; do not edit.\nexport default '+JSON.stringify(assets)+';\n');
