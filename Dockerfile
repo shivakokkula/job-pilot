@@ -4,6 +4,8 @@ COPY --chown=node:node package.json package-lock.json server.js ./
 COPY --chown=node:node worker ./worker
 COPY --chown=node:node drizzle ./drizzle
 COPY --chown=node:node scripts ./scripts
+COPY --chown=node:node extension ./extension
+COPY --chown=node:node mcp ./mcp
 RUN npm ci --omit=optional --no-audit --no-fund
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node

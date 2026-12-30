@@ -1,6 +1,6 @@
 {
   "name": "job-pilot",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,8 @@
     "build": "bash scripts/build.sh",
     "validate": "node scripts/validate-artifact.mjs",
     "postinstall": "node scripts/generate-resume-assets.mjs",
-    "prebuild": "node scripts/generate-resume-assets.mjs"
+    "prebuild": "node scripts/generate-resume-assets.mjs",
+    "mcp": "node mcp/server.mjs"
   },
   "dependencies": {
     "fflate": "0.8.4",
