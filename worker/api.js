@@ -1,3 +1,5 @@
+import {sanitizeOutreach,gmailConfigured,startGmail,finishGmail,disconnectGmail,sendReviewedEmail} from './outreach.js';
+import {PROVIDERS,MAX_SOURCES,smartDetail} from './jobs.js';
 import {sanitizeCareer,careerContext,starterRoadmap,guidedAnswer,callGemini,DEFAULT_MODEL} from './career.js';
 const enc = new TextEncoder();
 const COOKIE = '__Host-jobpilot';
@@ -28,8 +30,8 @@ async function session(req,db){const t=tokenFor(req);if(!/^[a-f0-9]{64}$/.test(t
 async function sessionResponse(req,db,user,status=200){const t=random();await run(db,'DELETE FROM sessions WHERE user_id=? AND expires_at<=?',user.id,Date.now());await run(db,'INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)',await sha(t),user.id,Date.now()+7*DAY);return json({user:{id:user.id,name:user.display_name,email:user.email}},status,{'set-cookie':cookie(t,isSecure(req))})}
 const profileKeys=['name','email','phone','experience','skills','target','notice','currentLocation','preferred','targetRegions','summary','linkedin','github','portfolio','visa','currentTitle','currentEmployer','workHistory','education','certifications','projects','languages','desiredRoles'];
 const statuses=['Shortlisted','Applied','Recruiter reply','Interview','Offer','Rejected','Withdrawn'];
-const jobKeys=['id','company','title','location','description','date','dateType','department','salary','provider','status','added','applied','followup','notes','recruiter','deadline','interviewDate','expectedSalary','priority','source','contact'];
-export function sanitizeState(data){const p={};for(const k of profileKeys)p[k]=str(data.profile?.[k],k==='workHistory'?10000:['education','projects'].includes(k)?5000:['summary','certifications'].includes(k)?3000:k==='skills'?1600:k==='languages'?1000:500);const tracked=[];const seen=new Set();for(const t of Array.isArray(data.tracked)?data.tracked.slice(0,250):[]){if(!t||typeof t!=='object')continue;const j={};for(const k of jobKeys)j[k]=str(t[k],k==='description'?2200:k==='notes'?4000:500);j.url=safeUrl(t.url);j.remote=!!t.remote;j.unverified=!!t.unverified;if(!j.id||!j.title||!j.company||seen.has(j.id)||j.url&&seen.has(j.url))continue;seen.add(j.id);if(j.url)seen.add(j.url);j.status=statuses.includes(j.status)?j.status:'Shortlisted';tracked.push(j)}const sources=Array.isArray(data.sources)?data.sources.filter(s=>Array.isArray(s)&&['greenhouse','lever','ashby'].includes(s[0])&&/^[a-z0-9][a-z0-9_-]{0,70}$/i.test(s[1])).slice(0,40).map(s=>[s[0],s[1].toLowerCase(),str(s[2],90)||s[1]]):null;const config={firecrawl:!!data.config?.firecrawl,autoRefresh:data.config?.autoRefresh!==false,autoQueue:!!data.config?.autoQueue,lastAutoQueue:/^\d{4}-\d{2}-\d{2}$/.test(data.config?.lastAutoQueue||'')?data.config.lastAutoQueue:'',region:['eligible','india','remote','remote-all','visa','abroad','all'].includes(data.config?.region)?data.config.region:'all'};return {profile:p,tracked,sources,config,career:sanitizeCareer(data.career)}}
+const jobKeys=['id','company','title','location','description','date','dateType','updatedDate','department','salary','provider','status','added','applied','followup','notes','recruiter','deadline','interviewDate','expectedSalary','priority','source','contact'];
+export function sanitizeState(data){const p={};for(const k of profileKeys)p[k]=str(data.profile?.[k],k==='workHistory'?10000:['education','projects'].includes(k)?5000:['summary','certifications'].includes(k)?3000:k==='skills'?1600:k==='languages'?1000:500);const tracked=[];const seen=new Set();for(const t of Array.isArray(data.tracked)?data.tracked.slice(0,250):[]){if(!t||typeof t!=='object')continue;const j={};for(const k of jobKeys)j[k]=str(t[k],k==='description'?2200:k==='notes'?4000:500);j.url=safeUrl(t.url);j.remote=!!t.remote;j.unverified=!!t.unverified;if(!j.id||!j.title||!j.company||seen.has(j.id)||j.url&&seen.has(j.url))continue;seen.add(j.id);if(j.url)seen.add(j.url);j.status=statuses.includes(j.status)?j.status:'Shortlisted';tracked.push(j)}const sources=Array.isArray(data.sources)?data.sources.filter(s=>Array.isArray(s)&&PROVIDERS.includes(s[0])&&/^[a-z0-9][a-z0-9_-]{0,70}$/i.test(s[1])).slice(0,MAX_SOURCES).map(s=>[s[0],s[0]==='smartrecruiters'?s[1]:s[1].toLowerCase(),str(s[2],90)||s[1]]):null;const config={sourceVersion:data.config?.sourceVersion===2?2:1,age:['all','posted:1','posted:7','first:7','older:30','unconfirmed','updated:7','updated:30'].includes(data.config?.age)?data.config.age:'posted:7',firecrawl:!!data.config?.firecrawl,autoRefresh:data.config?.autoRefresh!==false,autoQueue:!!data.config?.autoQueue,lastAutoQueue:/^\d{4}-\d{2}-\d{2}$/.test(data.config?.lastAutoQueue||'')?data.config.lastAutoQueue:'',region:['eligible','india','remote','remote-all','visa','abroad','all'].includes(data.config?.region)?data.config.region:'all'};return {profile:p,tracked,sources,config,career:sanitizeCareer(data.career),outreach:sanitizeOutreach(data.outreach)}}
 export async function firecrawlSearch({query:q,key},env){const apikey=str(key,260)||env.FIRECRAWL_API_KEY||'';if(!/^fc-[A-Za-z0-9_-]{8,240}$/.test(apikey))return json({error:'Enter your own Firecrawl API key. It is sent only to Firecrawl and is never stored.'},400);const queryText=str(q,200);if(queryText.length<3)return json({error:'Enter a role or search query.'},400);const r=await fetch('https://api.firecrawl.dev/v2/search',{method:'POST',headers:{authorization:'Bearer '+apikey,'content-type':'application/json'},body:JSON.stringify({query:queryText+' job opening career application',sources:['web'],limit:10,tbs:'qdr:m',scrapeOptions:{formats:['markdown'],onlyMainContent:true}}),signal:AbortSignal.timeout(25000)});if(!r.ok)return json({error:r.status===401?'Firecrawl rejected your key.':r.status===402?'Firecrawl credits unavailable.':r.status===429?'Firecrawl rate limit reached.':'Firecrawl request failed ('+r.status+').' },502);const d=await r.json();const list=Array.isArray(d.data)?d.data:d.data?.web||[];const jobs=[];for(const item of list){const url=safeUrl(item.url||item.metadata?.sourceURL);const title=str(item.title||item.metadata?.title,300);if(!url||!title||!/job|career|position|engineer|developer|hiring|apply|workday|greenhouse|lever|ashby|recruit/i.test(title+' '+url))continue;const desc=str(item.markdown||item.description,7500);if(/(?:this job|this position|this posting|applications?) (?:is |are |has been |have been )?(?:closed|no longer accepting|no longer available|filled|expired)/i.test(desc))continue;let host=new URL(url).hostname.replace(/^www\./,'');jobs.push({id:'web:'+await sha(url),company:host,title,location:'Check posting',description:desc,url,date:null,dateType:'',remote:false,department:'',salary:'',provider:'firecrawl',unverified:true})}return json({jobs,total:jobs.length})}
 export async function handleApi(req,env,services){
  const path=new URL(req.url).pathname, method=req.method, db=env.DB;
@@ -58,6 +60,26 @@ export async function handleApi(req,env,services){
  const u=await session(req,db);
  if(path==='/api/auth/session'&&method==='GET')return json({user:u?{id:u.id,name:u.display_name,email:u.email}:null});
  if(!u)return json({error:'Sign in to continue'},401);
+ if(path==='/api/gmail/status'&&method==='GET'){
+  const configured=gmailConfigured(env);const row=configured?await first(db,'SELECT user_id FROM gmail_connections WHERE user_id=?',u.id):null;
+  return json({configured,connected:!!row});
+ }
+ if(path==='/api/gmail/connect'&&method==='POST'){
+  if(!gmailConfigured(env))return json({error:'Gmail connection requires deployment OAuth credentials.'},503);
+  if(!await limit(db,'gmail-connect:'+u.id,4,3600000))return json({error:'Too many connection attempts.'},429);
+  return json({url:await startGmail(env,u.id,new URL(req.url).origin)});
+ }
+ if(path==='/api/gmail/callback'&&method==='GET'){
+  const url=new URL(req.url);
+  try{await finishGmail(env,u.id,url.origin,url.searchParams.get('state'),url.searchParams.get('code'));return new Response(null,{status:303,headers:{...headers,location:'/?gmail=connected'}})}catch{return new Response(null,{status:303,headers:{...headers,location:'/?gmail=failed'}})}
+ }
+ if(path==='/api/gmail/disconnect'&&method==='POST'){
+  return json({ok:true,revoked:await disconnectGmail(env,u.id)});
+ }
+ if(path==='/api/gmail/send'&&method==='POST'){
+  if(!await limit(db,'gmail-send-hour:'+u.id,3,3600000)||!await limit(db,'gmail-send-day:'+u.id,10,DAY))return json({error:'Referral sending limit reached. Focus on relevant personalized outreach.'},429);
+  const d=await body(req,18000);try{return json(await sendReviewedEmail(env,u.id,d))}catch(e){return json({error:str(e.message,200)},400)}
+ }
  if(path==='/api/auth/logout'&&method==='POST'){await run(db,'DELETE FROM sessions WHERE token_hash=?',await sha(tokenFor(req)));return json({ok:true},200,{'set-cookie':cookie('',isSecure(req),0)})}
  if(path==='/api/auth/password'&&method==='POST'){
   if(!await limit(db,'password:'+u.id,8,3600000))return json({error:'Too many attempts'},429);
@@ -69,7 +91,7 @@ export async function handleApi(req,env,services){
  if(path==='/api/auth/delete'&&method==='POST'){
   const d=await body(req,5000),password=typeof d.password==='string'?d.password:'';if(password.length>128||!await limit(db,'delete:'+u.id,6,DAY))return json({error:'Invalid request'},400);
   const record=await first(db,'SELECT password_hash,password_salt FROM users WHERE id=?',u.id);if(!equal(await derive(password,record.password_salt),record.password_hash))return json({error:'Incorrect password'},403);
-  await db.batch([query(db,'DELETE FROM sessions WHERE user_id=?',u.id),query(db,'DELETE FROM workspaces WHERE user_id=?',u.id),query(db,'DELETE FROM users WHERE id=?',u.id)]);return json({ok:true},200,{'set-cookie':cookie('',isSecure(req),0)});
+  if(gmailConfigured(env))await disconnectGmail(env,u.id);await db.batch([query(db,'DELETE FROM sessions WHERE user_id=?',u.id),query(db,'DELETE FROM workspaces WHERE user_id=?',u.id),query(db,'DELETE FROM users WHERE id=?',u.id)]);return json({ok:true},200,{'set-cookie':cookie('',isSecure(req),0)});
  }
  if(path==='/api/state'&&method==='GET'){const r=await first(db,'SELECT state,revision FROM workspaces WHERE user_id=?',u.id);return json({state:r?JSON.parse(r.state):null,revision:r?.revision||0})}
  if(path==='/api/state'&&method==='PUT'){
@@ -95,9 +117,13 @@ export async function handleApi(req,env,services){
  }
  if(path==='/api/sources'&&method==='GET')return json(services.sources);
  if(path==='/api/board'&&method==='GET'){
-  if(!await limit(db,'board:'+u.id,160,3600000))return json({error:'Hourly board refresh limit reached'},429);
+  if(!await limit(db,'board:'+u.id,320,3600000))return json({error:'Hourly board refresh limit reached'},429);
   const url=new URL(req.url);const p=url.searchParams.get('provider'),t=url.searchParams.get('token'),c=str(url.searchParams.get('company')||t,90);
   try{return json(await services.scanBoard(p,t,c))}catch(e){return json({error:str(e.message,150)||'Feed unavailable'},502)}
+ }
+ if(path==='/api/smart-detail'&&method==='GET'){
+  if(!await limit(db,'detail:'+u.id,60,3600000))return json({error:'Hourly detail limit reached'},429);
+  const u=new URL(req.url);try{return json(await smartDetail(u.searchParams.get('token')||'',u.searchParams.get('id')||''))}catch(e){return json({error:str(e.message,160)},502)}
  }
  if(path==='/api/web-search'&&method==='POST'){
   const row=await first(db,'SELECT state FROM workspaces WHERE user_id=?',u.id);if(!row||!JSON.parse(row.state)?.config?.firecrawl)return json({error:'Enable Firecrawl in Live sources first.'},403);

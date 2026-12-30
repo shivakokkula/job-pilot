@@ -30,7 +30,7 @@ export function createJobPilotServer({db=openDatabase(process.env.DATABASE_FILE|
    let h=new Headers();for(const [key,value] of Object.entries(req.headers)){if(value!==undefined&&!['cf-connecting-ip','x-jobpilot-client-ip','x-forwarded-for','forwarded'].includes(key))h.set(key,Array.isArray(value)?value.join(', '):value)}
    let ip=req.socket.remoteAddress||'unknown';if(trustedProxy&&trustedProxy===ip){let v=String(req.headers['x-forwarded-for']||'').split(',')[0].trim();if(/^[0-9a-f:.]{1,45}$/i.test(v))ip=v}h.set('x-jobpilot-client-ip',ip);
    const request=new Request(base.origin+req.url,{method:req.method,headers:h,...(!['GET','HEAD'].includes(req.method)?{body:Readable.toWeb(req),duplex:'half'}:{})});
-   const response=await worker.fetch(request,{DB:db,FIRECRAWL_API_KEY:firecrawlKey,GEMINI_API_KEY:process.env.GEMINI_API_KEY,GEMINI_MODEL:process.env.GEMINI_MODEL});
+   const response=await worker.fetch(request,{DB:db,FIRECRAWL_API_KEY:firecrawlKey,GEMINI_API_KEY:process.env.GEMINI_API_KEY,GEMINI_MODEL:process.env.GEMINI_MODEL,GMAIL_CLIENT_ID:process.env.GMAIL_CLIENT_ID,GMAIL_CLIENT_SECRET:process.env.GMAIL_CLIENT_SECRET,GMAIL_TOKEN_SECRET:process.env.GMAIL_TOKEN_SECRET});
    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
   }catch{if(!res.headersSent)res.writeHead(500,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({error:'Server error'}))}
  });

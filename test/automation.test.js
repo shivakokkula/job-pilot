@@ -29,6 +29,6 @@ test('form inspector only fills explicitly approved visible blank fields and lea
  }finally{for(const k of ['document','location','getComputedStyle','HTMLInputElement','HTMLTextAreaElement'])delete globalThis[k]}
 });
 test('Ashby public feed labels posted dates; all professions and auto-queue config supported',()=>{
- let j=normalized({title:'Financial Accountant',id:'abc',descriptionPlain:'Financial statements',location:'Mumbai',applyUrl:'https://jobs.ashbyhq.com/demo/apply',publishedAt:'2026-12-29T00:00:00Z'},'ashby','demo','Demo');assert.equal(j.title,'Financial Accountant');assert.equal(j.dateType,'Posted');
+ let j=normalized({title:'Financial Accountant',id:'abc',descriptionPlain:'Financial statements',location:'Mumbai',applyUrl:'https://jobs.ashbyhq.com/demo/apply',publishedAt:'2026-12-29T00:00:00Z'},'ashby','demo','Demo');assert.equal(j.title,'Financial Accountant');assert.equal(j.dateType,'Published');
  const state=sanitizeState({profile:{desiredRoles:'Financial Accountant'},config:{autoQueue:true,lastAutoQueue:'2026-12-30'},sources:[['ashby','demo','Demo']]});assert.equal(state.profile.desiredRoles,'Financial Accountant');assert(state.config.autoQueue);assert.equal(state.config.lastAutoQueue,'2026-12-30');assert.equal(state.sources[0][0],'ashby');
 });
