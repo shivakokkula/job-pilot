@@ -13,7 +13,8 @@
     "validate": "node scripts/validate-artifact.mjs",
     "postinstall": "node scripts/generate-resume-assets.mjs",
     "prebuild": "node scripts/generate-resume-assets.mjs",
-    "mcp": "node mcp/server.mjs"
+    "mcp": "node mcp/server.mjs",
+    "dev": "node scripts/dev.mjs"
   },
   "dependencies": {
     "fflate": "0.8.4",
