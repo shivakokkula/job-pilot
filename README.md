@@ -58,3 +58,11 @@ JobPilot provides read-only MCP tools: list_job_sources and search_live_jobs. Se
 {"mcpServers":{"jobpilot":{"command":"node","args":["C:/your/path/job-pilot/mcp/server.mjs"]}}}
 ```
 Restart the client and look for list_job_sources and search_live_jobs. A remote /mcp JSON-RPC endpoint is provided, but third-party hosted Claude/ChatGPT connector distribution and OAuth setup are not verified. The local stdio bridge is tested with initialize and tools/list.
+
+## Career Coach & Roadmap
+
+Open **Career coach** after sign-in. Import a résumé or fill the profile, enter a goal, choose 4/8/12 weeks and weekly study hours, and create a roadmap with small actions, time estimates and measurable deliverables. Track completion, export the roadmap as JSON, and ask follow-up questions. The built-in guide and starter plans do not require an AI account; they are rule-based templates, not an LLM.
+
+For open-ended AI career questions or tailored plans, toggle **Connect Gemini AI coach** and enter a personal API key from [Google AI Studio](https://aistudio.google.com/apikey). The default model ID is configurable (set one available to your Gemini project). See [Gemini API model documentation](https://ai.google.dev/gemini-api/docs/models) for available models. The app stores the key only in the current browser session memory and never persists the key. The API uses a fixed Google endpoint, authorization and quota limits; it sends only selected career facts, stated goal, optional learning constraints, question and recent messages after explicit opt-in. Raw résumé, contact details and authentication data are not automatically sent. Avoid submitting sensitive facts in free-text prompts. AI output is unverified; cost, salary, immigration and job availability must be checked against appropriate sources.
+
+Deployment operators may configure `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in server environment/secrets, never in frontend code or Git; hosted AI has per-account and global daily quotas. Without an operator key, each visitor must supply their own key for AI mode. No key means guide mode remains usable. Account workspace storage includes roadmap and recent chat, and deleting the account removes it. The assistant does not submit applications, send external messages, or promise hiring outcomes.
