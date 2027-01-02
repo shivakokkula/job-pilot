@@ -1,3 +1,4 @@
+import {readResume,parseResume} from './resume-client.js';
 import {profileKeys,compatible,memoryKey,localSuggestions,suggestWithAI} from './adaptive.js';
 import {autoApplyAction} from './auto-apply.js';
 import {applicationKey} from './application-key.js';
@@ -5,8 +6,8 @@ import {collectVisibleContacts} from './visible-contacts.js';
 import {extractContacts} from './contact-parser.js';
 import {portalAction} from './form.js';
 const $=id=>document.getElementById(id);
-const keys=['name','email','phone','experience','target','notice','currentLocation','summary','skills','linkedin','github','portfolio','currentTitle','currentEmployer','firstName','lastName'];
-let profile=null,scan=null,tabId=null,customHost='';
+const keys=['name','email','phone','experience','target','notice','currentLocation','summary','skills','linkedin','github','portfolio','currentTitle','currentEmployer','firstName','lastName','addressLine1','postalCode'];
+let profile=null,scan=null,tabId=null,customHost='',pendingProfile=false;
 const status=s=>$('status').textContent=s;
 function sanitized(raw){
  if(!raw||typeof raw!=='object')throw Error('Invalid profile export.');
@@ -14,28 +15,48 @@ function sanitized(raw){
  if(!p.name&&!p.email)throw Error('Profile needs a saved name or email.');
  return p;
 }
-function resetScan(){scan=null;tabId=null;customHost='';$('review').replaceChildren();$('domain').textContent='';$('manual').textContent='';$('fill').disabled=true;}
-function renderProfile(){$('profileState').textContent=profile?'Loaded: '+(profile.name||profile.email):'Import your profile from JobPilot → Apply assistant.';$('names').hidden=!profile;$('scan').disabled=!profile;$('first').value=profile?.firstName||'';$('last').value=profile?.lastName||'';resetScan();clearAutoPlan();}
+const fieldLabels={name:'Full name',firstName:'Legal given name(s)',lastName:'Legal family name',email:'Email',phone:'Phone number',experience:'Total years of experience',target:'Expected compensation',notice:'Notice period',currentLocation:'Current city / location',addressLine1:'Street address (optional)',postalCode:'Postal code (optional)',currentTitle:'Current title',currentEmployer:'Current employer',skills:'Skills',summary:'Summary',linkedin:'LinkedIn URL',github:'GitHub URL',portfolio:'Portfolio URL'};
+function resetScan(){scan=null;tabId=null;customHost='';$('review').replaceChildren();$('domain').textContent='';$('manual').textContent='';$('fill').disabled=true;$('guidedAttach').disabled=true;}
+function showProfileEditor(data={}){
+ $('names').hidden=false;$('profileFields').replaceChildren();
+ for(const k of keys){const label=document.createElement('label');label.textContent=(fieldLabels[k]||k);const input=document.createElement('input');input.type='text';input.dataset.profileKey=k;input.value=data[k]||'';input.maxLength=3000;label.append(input);$('profileFields').append(label)}
+}
+function renderProfile(){
+ $('profileState').textContent=profile?'Profile saved: '+(profile.name||profile.email):'No profile saved. Import a résumé or fill details manually.';
+ $('names').hidden=true;$('scan').disabled=false;resetScan();clearAutoPlan();pendingProfile=false;
+}
 async function save(){await chrome.storage.local.set({jobpilotProfile:profile});renderProfile();}
-$('file').addEventListener('change',async()=>{try{const f=$('file').files[0];if(!f||f.size>200000)throw Error('Select a JobPilot autofill profile JSON (under 200 KB).');let data=JSON.parse(await f.text());if(data.format!=='jobpilot-autofill-v1')throw Error('Export the profile from JobPilot Apply assistant, not the full account backup.');profile=sanitized(data.profile);await save();status('Imported. Confirm given and family names before filling.');}catch(e){status(e.message)}finally{$('file').value='';}});
-$('saveNames').onclick=async()=>{if(!profile)return;profile.firstName=$('first').value.trim();profile.lastName=$('last').value.trim();await save();status('Names saved.')};
-$('clear').onclick=async()=>{await chrome.storage.local.remove(['jobpilotProfile','jobpilotMappings']);mappingMemory={};profile=null;renderProfile();status('Local profile deleted.')};
+$('manualProfile').onclick=()=>{showProfileEditor(profile||{});pendingProfile=true;$('profileState').textContent='Review and save your profile before filling.';resetScan();clearAutoPlan()};
+$('file').addEventListener('change',async()=>{
+ const f=$('file').files[0];if(!f)return;
+ try{
+  $('profileState').textContent='Reading file locally…';$('file').disabled=true;$('scan').disabled=true;const name=f.name.toLowerCase();let raw;
+  if(name.endsWith('.json')){if(f.size>200000)throw Error('Choose a JobPilot profile JSON under 200 KB.');const data=JSON.parse(await f.text());if(data.format!=='jobpilot-autofill-v1')throw Error('This is not a JobPilot autofill profile export.');raw=data.profile}
+  else{if(/\.(pdf|docx)$/i.test(f.name)&&f.size<=5*1024*1024&&f.size){autoFile=f;updateResumeState()}raw=parseResume(await readResume(f))}
+  const draft={...profile,...raw};if(raw.name&&raw.name!==profile?.name&&!raw.firstName&&!raw.lastName){draft.firstName='';draft.lastName=''}showProfileEditor(draft);pendingProfile=true;resetScan();clearAutoPlan();$('profileState').textContent='Parsed locally. Confirm the legal given/family names and extracted facts, then Save reviewed profile.';
+ }catch(e){showProfileEditor(profile||{});pendingProfile=true;resetScan();clearAutoPlan();$('profileState').textContent='Unable to extract profile: '+e.message+' You can enter your profile manually.'}
+ finally{$('file').disabled=false;$('scan').disabled=false;$('file').value='';}
+});
+$('saveNames').onclick=async()=>{try{
+ const raw=Object.fromEntries([...$('profileFields').querySelectorAll('input[data-profile-key]')].map(x=>[x.dataset.profileKey,x.value]));profile=sanitized(raw);await save();$('profileState').textContent='Reviewed profile saved. Open an employer application and inspect the current step.';
+ }catch(e){$('profileState').textContent=e.message}};
+$('clear').onclick=async()=>{await chrome.storage.local.remove(['jobpilotProfile','jobpilotMappings']);mappingMemory={};profile=null;autoFile=null;updateResumeState();renderProfile();$('profileState').textContent='Local profile and mappings deleted.'};
 async function activeTab(){const [tab]=await chrome.tabs.query({active:true,currentWindow:true});if(!tab?.id||!tab.url?.startsWith('https://'))throw Error('Open a supported HTTPS employer application tab first.');return tab;}
-$('scan').onclick=async()=>{resetScan();status('Inspecting active application…');$('scan').disabled=true;try{
- const tab=await activeTab();customHost=$('custom').checked?new URL(tab.url).hostname.toLowerCase():'';if(customHost&&!confirm('Inspect this employer domain? '+customHost))throw Error('Cancelled.');const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:portalAction,args:['scan',[],'',customHost]});if(result.error)throw Error(result.error);scan=result;tabId=tab.id;
- $('domain').textContent='Employer portal: '+result.host;
- const available=result.records.filter(r=>r.blank&&r.key&&profile[r.key]&&(!r.maxLength||profile[r.key].length<=r.maxLength)&&!(r.type==='number'&&!/^\d+(?:\.\d+)?$/.test(profile[r.key])));
- for(const r of available){const div=document.createElement('div');div.className='field';const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=true;check.dataset.index=String(r.i);label.append(check,document.createTextNode(r.label));const input=document.createElement('input');input.type='text';input.value=profile[r.key];input.dataset.index=String(r.i);div.append(label,input);$('review').append(div);}
+$('scan').onclick=async()=>{resetScan();status('Inspecting active application…');if(pendingProfile)return status('Save your reviewed profile first.');if(!$('guidedPermitted').checked)return status('Confirm the employer allows application assistance first.');$('scan').disabled=true;try{
+ const tab=await activeTab();customHost=$('custom').checked?new URL(tab.url).hostname.toLowerCase():'';if(customHost&&!confirm('Inspect this employer domain? '+customHost))throw Error('Cancelled.');const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:portalAction,args:['scan',[],'',customHost]});if(!result||result.error)throw Error(result?.error||'No eligible application step found.');scan=result;tabId=tab.id;
+ $('domain').textContent=result.host+' · '+result.step;
+ const available=result.records.filter(r=>r.blank&&r.key&&profile?.[r.key]&&(!r.maxLength||profile?.[r.key].length<=r.maxLength)&&!(r.type==='number'&&!/^\d+(?:\.\d+)?$/.test(profile?.[r.key])));
+ for(const r of available){const div=document.createElement('div');div.className='field';const label=document.createElement('label');const check=document.createElement('input');check.type='checkbox';check.checked=true;check.dataset.index=String(r.i);label.append(check,document.createTextNode(r.label));const input=document.createElement('input');input.type='text';input.value=profile?.[r.key];input.dataset.index=String(r.i);div.append(label,input);$('review').append(div);}
  const manual=result.records.filter(r=>r.required&&r.blank&&!available.some(a=>a.i===r.i)).length;
- $('manual').textContent=manual+' other visible required field(s) need manual review, plus any file uploads, radio buttons, or later steps.';
- $('fill').disabled=!available.length;status(available.length?available.length+' fields are ready to review.':'No suitable blank fields detected. Check that the application form is open.'); 
- }catch(e){status(e.message||'Cannot read this tab.')}finally{$('scan').disabled=!profile;}};
-$('fill').onclick=async()=>{if(!scan)return;try{
+ $('manual').textContent=manual+' other visible required field(s) need manual review. Review custom dropdowns, radio buttons, and any additional later steps yourself.';
+ $('fill').disabled=!available.length;updateResumeState();status(available.length?available.length+' fields are ready to review.':!profile?'Import and save your profile to fill fields.':'No matching blank fields. Complete any unsupported controls directly on this step.');
+ }catch(e){status(e.message||'Cannot read this tab.')}finally{$('scan').disabled=false;}};
+$('fill').onclick=async()=>{if(!scan||!$('guidedPermitted').checked)return;try{
  const tab=await activeTab();if(tab.id!==tabId||tab.url!==scan.url)throw Error('Page changed; inspect again.');
  const approved=[...$('review').querySelectorAll('input[type=checkbox]:checked')].map(c=>{let r=scan.records.find(x=>x.i===Number(c.dataset.index));let v=$('review').querySelector('input[type=text][data-index="'+c.dataset.index+'"]').value;return {i:r.i,key:r.key,fingerprint:r.fingerprint,value:v};});
  if(!approved.length)throw Error('Select at least one field.');$('fill').disabled=true;const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:portalAction,args:['fill',approved,scan.url,customHost]});
  if(result.error)throw Error(result.error);const done=result.results.filter(r=>r.status==='Filled').length;
- resetScan();status(done+' field(s) filled; '+(result.results.length-done)+' skipped. Check all answers, attach your résumé and submit yourself. Inspect next steps again.');
+ resetScan();updateResumeState();status(done+' field(s) filled; '+(result.results.length-done)+' skipped. Check all answers, click Next / Save and Continue on the employer page yourself, and inspect the next step.');
  }catch(e){status(e.message);$('fill').disabled=false;}};
 
 
@@ -78,11 +99,30 @@ function refreshAuto(){
  const {missing}=selection();$('autoMissing').textContent=missing.length?'Required answers need your attention: '+missing.map(r=>r.label).join(', ')+'. Complete unsupported questions on the employer page and inspect again.':autoPlan?'All detected required fields can be satisfied. Review existing values and any optional fields first.':'';
  $('autoSubmit').disabled=autoBusy||aiBusy||!autoPlan||missing.length>0||!$('autoApproval').checked||(!$('autoPermitted').checked&&!autoPlan.isPractice);
 }
-$('autoResume').onchange=()=>{
- const f=$('autoResume').files[0];autoFile=null;
- if(f){if(!/\.(pdf|docx)$/i.test(f.name)||!f.size||f.size>5*1024*1024){$('autoResume').value='';autoStatus('Select a PDF or DOCX of 5 MB or less.')}else autoFile=f}
- $('autoResumeState').textContent=autoFile?autoFile.name+' · '+Math.ceil(autoFile.size/1024)+' KB (not uploaded yet)':'No résumé selected; existing employer-page attachment may be used.';
- $('autoApproval').checked=false;refreshAuto();
+function updateResumeState(){
+ const label=autoFile?'Selected locally: '+autoFile.name+' · '+Math.ceil(autoFile.size/1024)+' KB (not uploaded yet)':'No attachment selected. Choose a PDF/DOCX of 5 MB or less.';
+ $('autoResumeState').textContent=label;$('guidedResumeState').textContent=label+(scan&&autoFile&&scan.records.filter(x=>x.resume&&x.blank).length!==1?' · No unique blank visible résumé field on this step.':'');
+ $('guidedAttach').disabled=!autoFile||!scan||!$('guidedPermitted').checked||scan.records.filter(x=>x.resume&&x.blank).length!==1;
+}
+function chooseAttachment(event){
+ const f=event.target.files[0];autoFile=null;
+ if(f){if(!/\.(pdf|docx)$/i.test(f.name)||!f.size||f.size>5*1024*1024){event.target.value='';status('Select a PDF or DOCX no larger than 5 MB.')}else autoFile=f}
+ updateResumeState();$('autoApproval').checked=false;refreshAuto();
+}
+$('autoResume').onchange=chooseAttachment;$('guidedResume').onchange=chooseAttachment;
+$('guidedPermitted').onchange=()=>{resetScan();updateResumeState()};
+$('guidedAttach').onclick=async()=>{
+ if(!scan||!autoFile||!$('guidedPermitted').checked)return;
+ const r=scan.records.find(x=>x.resume&&x.blank);
+ if(!r||!confirm('Attach '+autoFile.name+' to '+scan.host+'? This may upload it immediately to that employer.'))return;
+ try{
+ const tab=await activeTab();if(tab.id!==tabId||tab.url!==scan.url)throw Error('Application changed. Inspect again.');
+ const bytes=new Uint8Array(await autoFile.arrayBuffer()),resume={i:r.i,fingerprint:r.fingerprint,name:autoFile.name,type:autoFile.name.toLowerCase().endsWith('.pdf')?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',base64:toBase64(bytes)};
+ $('guidedAttach').disabled=true;status('Attaching reviewed file…');
+ const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:portalAction,args:['attach',[],scan.url,customHost,resume]});
+ if(!result?.attached)throw Error(result?.error||'Upload was not accepted.');
+ resetScan();status('File attached to employer control: '+result.filename+'. Check the employer’s upload status and continue yourself. No application submitted.');
+ }catch(e){status(e.message);updateResumeState()}
 };
 $('autoApproval').onchange=refreshAuto;
 $('autoPermitted').onchange=()=>{clearAutoPlan();refreshAuto()};
@@ -150,8 +190,9 @@ $('clearMappings').onclick=async()=>{
 };
 async function inspectAuto(){
  clearAutoPlan();autoBusy=true;$('autoInspect').disabled=true;autoStatus('Inspecting selected employer application…');
+ if(pendingProfile){autoBusy=false;$('autoInspect').disabled=false;return autoStatus('Save the reviewed profile first.')}
  try{
- const tab=await eligibleTab(),u=new URL(tab.url),custom=$('autoCustom').checked?u.hostname.toLowerCase():'',key=applicationKey(tab.url);
+ const tab=await eligibleTab(),u=new URL(tab.url);if(/\.(?:myworkdayjobs|myworkdaysite)\.com$|\.oraclecloud\.com$/i.test(u.hostname))throw Error('This is a multi-step application. Use Guided apply above, then review and continue each step yourself.');const custom=$('autoCustom').checked?u.hostname.toLowerCase():'',key=applicationKey(tab.url);
  if(!key)throw Error('The job URL is invalid.');
  const existing=(await getLedger())[key];autoAttemptKey=key;
  if(existing&&existing.status!=='blocked'){renderAttempt(existing);return}

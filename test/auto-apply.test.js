@@ -62,7 +62,7 @@ test('practice application route is explicitly local simulation with no network 
  const page=await worker.fetch(new Request('https://jobpilot.test/practice-apply'),{});assert.equal(page.status,200);assert.match(await page.text(),/PRACTICE ONLY/);assert.match(page.headers.get('content-security-policy'),/form-action 'none'/);
  assert.equal((await worker.fetch(new Request('https://jobpilot.test/practice-apply/complete',{method:'POST'}),{})).status,404);
  const file=await worker.fetch(new Request('https://jobpilot.test/assets/jobpilot-autofill.zip'),{});const zip=unzipSync(new Uint8Array(await file.arrayBuffer())),manifest=JSON.parse(strFromU8(zip['manifest.json']));
- assert.equal(manifest.version,'0.4.0');assert.deepEqual(manifest.permissions,['activeTab','scripting','storage']);assert(zip['auto-apply.js']);assert.match(strFromU8(zip['popup.html']),/Auto-apply to this job/);assert.match(strFromU8(zip['auto-apply.js']),/submitter.click\(\)/);
+ assert.equal(manifest.version,'0.5.0');assert.deepEqual(manifest.permissions,['activeTab','scripting','storage']);assert(zip['auto-apply.js']);assert.match(strFromU8(zip['popup.html']),/Auto-apply to this job/);assert.match(strFromU8(zip['auto-apply.js']),/submitter.click\(\)/);
 });
 
 test('adaptive text and explicitly reviewed native dropdown submit, but forged sensitive answers and stale dropdown options do not',async()=>{
