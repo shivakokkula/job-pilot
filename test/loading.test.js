@@ -48,3 +48,32 @@ test('slow and failed board requests show a loader, count completed feeds and al
  rejectB(Error('Network timeout'));await scan;
  assert(node('activityDock').classList.contains('hidden'));assert.equal(run("running"),false);assert.equal(run("feed.length"),1);assert.equal(run("scanInfo['lever:two'].ok"),false);
 });
+
+test('workspace loads saved countries and never scans on sign-in even when older autoRefresh is enabled',async()=>{
+ const {run}=await client();
+ run("user={id:'test',name:'Test'};render=()=>{};flushSave=async()=>{};globalThis.requests=[];request=async(path)=>{requests.push(path);if(path==='/api/state')return {revision:1,state:{config:{sourceVersion:3,autoRefresh:true,searchCountries:['AE','IE'],searchQuery:'Python backend, Node.js',searchVisa:'not-denied'},profile:{}}};if(path==='/api/sources')return [['greenhouse','test','Test']];return {}}");
+ await run('loadWorkspace()');
+ assert.equal(run("JSON.stringify(filter.countries)"),'["AE","IE"]');assert.equal(run('filter.query'),'Python backend, Node.js');assert.equal(run('filter.visaFilter'),'not-denied');
+ assert.equal(run("requests.filter(x=>x.startsWith('/api/board')).length"),0);
+ assert.match(run('discover()'),/id="startScan"[^>]*>Search jobs/);
+ assert.match(run('discover()'),/data-country="AE" checked/);
+ assert.match(run('discover()'),/data-country="IE" checked/);
+});
+test('country, visa, city, experience and alternative keywords constrain live results; Poland remote does not masquerade as worldwide',async()=>{
+ const {run}=await client();
+ run(`filter.countries=['AE','IE'];filter.query='Python backend, Node.js';filter.visaFilter='not-denied';filter.expLimit='5';const now=new Date().toISOString();feed=[
+ {id:'dubai',title:'Python Backend Engineer',description:'4 years experience',location:'Dubai, United Arab Emirates',date:now,dateType:'Posted'},
+ {id:'dublin',title:'Node.js Engineer',description:'Visa sponsorship available. 5 years experience',location:'Dublin, Ireland',date:now,dateType:'Posted'},
+ {id:'poland',title:'Python Backend Engineer',description:'We have a globally remote team. This role is remote within Poland only.',location:'Remote, Poland',remote:true,date:now,dateType:'Posted'},
+ {id:'london',title:'Python Backend Engineer',description:'4 years experience',location:'London, UK',date:now,dateType:'Posted'},
+ {id:'no-visa',title:'Python Backend Engineer',description:'No visa sponsorship',location:'Cork, Ireland',date:now,dateType:'Posted'},
+ {id:'senior',title:'Python Backend Engineer',description:'8 years experience',location:'Dubai',date:now,dateType:'Posted'},
+ {id:'accountant',title:'Accountant',description:'Bookkeeping',location:'Dubai',date:now,dateType:'Posted'},
+ {id:'global',title:'Python Backend Engineer',description:'This role can be done remotely globally',location:'Remote',remote:true,date:now,dateType:'Posted'},
+ {id:'belfast',title:'Python Backend Engineer',description:'4 years experience',location:'Belfast, Northern Ireland',date:now,dateType:'Posted'}
+ ];`);
+ assert.equal(run("JSON.stringify(filtered().map(j=>j.id).sort())"),'["dubai","dublin"]');
+ assert.equal(run("classify(feed.find(j=>j.id==='poland')).remoteGlobal"),false);
+ run('filter.globalRemote=true');assert.equal(run("JSON.stringify(filtered().map(j=>j.id).sort())"),'["dubai","dublin","global"]');
+ run("filter.globalRemote=false;filter.city='Dublin'");assert.equal(run("JSON.stringify(filtered().map(j=>j.id))"),'["dublin"]');
+});

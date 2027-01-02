@@ -6,7 +6,7 @@ export const SOURCES = [
 ['greenhouse','anthropic','Anthropic'],['greenhouse','scaleai','Scale AI'],['greenhouse','grafanalabs','Grafana Labs'],['greenhouse','canonical','Canonical'],['greenhouse','cockroachlabs','Cockroach Labs'],['greenhouse','reddit','Reddit'],['greenhouse','figma','Figma'],['greenhouse','twitch','Twitch'],['greenhouse','fivetran','Fivetran'],['greenhouse','duolingo','Duolingo'],['greenhouse','harnessinc','Harness'],['greenhouse','slice','slice'],['greenhouse','groww','Groww'],['greenhouse','samsara','Samsara'],
 ['lever','cred','CRED'],['lever','paytm','Paytm'],['lever','palantir','Palantir'],['lever','binance','Binance'],['lever','crypto','Crypto.com'],['lever','logrocket','LogRocket'],['lever','ninjavan','Ninja Van'],
 ['ashby','openai','OpenAI'],['ashby','linear','Linear'],['ashby','ramp','Ramp'],['ashby','perplexity','Perplexity'],['ashby','notion','Notion'],['ashby','replit','Replit'],['ashby','supabase','Supabase'],['ashby','elevenlabs','ElevenLabs'],['ashby','vapi','Vapi'],['ashby','cohere','Cohere'],
-['smartrecruiters','BoschGroup','Bosch Group'],['smartrecruiters','WesternDigital','Western Digital'],['smartrecruiters','Experian','Experian'],['smartrecruiters','Endava','Endava'],['smartrecruiters','NielsenIQ','NielsenIQ'],['smartrecruiters','Sutherland','Sutherland'],['smartrecruiters','NECSWS','NEC Software Solutions'],['smartrecruiters','Wise','Wise'],['smartrecruiters','Talan','Talan'],['smartrecruiters','Continental','Continental'],['smartrecruiters','Eurofins','Eurofins'],['smartrecruiters','QADInc','QAD']
+['smartrecruiters','BoschGroup','Bosch Group'],['smartrecruiters','WesternDigital','Western Digital'],['smartrecruiters','Experian','Experian'],['smartrecruiters','Endava','Endava'],['smartrecruiters','NielsenIQ','NielsenIQ'],['smartrecruiters','Sutherland','Sutherland'],['smartrecruiters','NECSWS','NEC Software Solutions'],['smartrecruiters','Wise','Wise'],['smartrecruiters','Talan','Talan'],['smartrecruiters','Continental','Continental'],['smartrecruiters','Eurofins','Eurofins'],['smartrecruiters','QADInc','QAD'],['smartrecruiters','DeliveryHero','Delivery Hero group (incl. talabat)'],['greenhouse','intercom','Fin (Intercom)']
 
 ];
 const clean = (s='') => String(s).replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;|&#34;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();
@@ -37,12 +37,12 @@ export function normalized(raw, provider, token, company) {
 // be thousands of jobs; sample the latest pages with an India-specific page for wider coverage.
 const cache=new Map();
 export const isPublicationDate=j=>['Posted','Published','Released'].includes(j.dateType)&&!!isoDate(j.date);
-export async function smartList(token){
+export async function smartList(token,countries=[]){
  const base='https://api.smartrecruiters.com/v1/companies/'+encodeURIComponent(token)+'/postings';
  const load=async(offset,country='')=>{const url=base+'?destination=PUBLIC&limit=100&offset='+offset+(country?'&country='+country:'');const r=await fetch(url,{headers:{accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Board returned HTTP '+r.status);let d=await r.json();if(!Array.isArray(d.content))throw Error('Feed did not return postings');return d};
  const first=await load(0), all=new Map(first.content.map(j=>[j.id,j])),total=Number(first.totalFound)||first.content.length;
  let partial=false;
- const requests=[];if(total>100)requests.push(load(100));if(total>200)requests.push(load(200));if(total>300)requests.push(load(0,'in'));
+ const requests=[];if(total>100)requests.push(load(100));if(total>200)requests.push(load(200));if(total>300){const selected=[...new Set(countries.map(x=>String(x).toLowerCase()).filter(x=>['ae','ie','in','gb','de','nl','us','ca','au','sg','jp','sa'].includes(x)))].slice(0,6);for(const country of selected.length?selected:['in'])requests.push(load(0,country));}
  const pages=await Promise.allSettled(requests);
  for(const page of pages){if(page.status==='fulfilled')for(const j of page.value.content)all.set(j.id,j);else partial=true}
  return {raw:[...all.values()],total,partial:partial||all.size<total};
@@ -52,11 +52,11 @@ export async function smartDetail(token,id){
  const r=await fetch('https://api.smartrecruiters.com/v1/companies/'+encodeURIComponent(token)+'/postings/'+id,{headers:{accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Posting unavailable ('+r.status+')');const data=await r.json();const j=normalized(data,'smartrecruiters',token,data.company?.name||token);if(!j)throw Error('Posting no longer public');return j;
 }
 
-export async function scanBoard(provider,token,company) {
+export async function scanBoard(provider,token,company,countries=[]) {
  if(!PROVIDERS.includes(provider)||!/^[a-z0-9][a-z0-9_-]{0,70}$/i.test(token))throw new Error('Invalid board');
- const cacheKey=provider+':'+token.toLowerCase(),now=Date.now();const previous=cache.get(cacheKey);if(previous&&now-previous.time<3*60*1000){const d=await previous.promise;return {...d,jobs:d.jobs.map(j=>({...j,company:company||token}))};}
+ const countryKey=provider==='smartrecruiters'?[...new Set(countries)].sort().join(','):'';const cacheKey=provider+':'+token.toLowerCase()+':'+countryKey,now=Date.now();const previous=cache.get(cacheKey);if(previous&&now-previous.time<3*60*1000){const d=await previous.promise;return {...d,jobs:d.jobs.map(j=>({...j,company:company||token}))};}
  const url=provider==='greenhouse'?'https://boards-api.greenhouse.io/v1/boards/'+token+'/jobs?content=true':provider==='lever'?'https://api.lever.co/v0/postings/'+token+'?mode=json':'https://api.ashbyhq.com/posting-api/job-board/'+token+'?includeCompensation=true';
- const promise=(async()=>{if(provider==='smartrecruiters'){const d=await smartList(token);return {total:d.total,jobs:d.raw.map(j=>normalized(j,provider,token,token)).filter(Boolean),partial:d.partial,checkedAt:new Date().toISOString()}}const r=await fetch(url,{headers:{accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(18000)});
+ const promise=(async()=>{if(provider==='smartrecruiters'){const d=await smartList(token,countries);return {total:d.total,jobs:d.raw.map(j=>normalized(j,provider,token,token)).filter(Boolean),partial:d.partial,checkedAt:new Date().toISOString()}}const r=await fetch(url,{headers:{accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(18000)});
  if(!r.ok)throw new Error('Board returned HTTP '+r.status);
  const data=await r.json(), jobs=Array.isArray(data)?data:data.jobs;
  if(!Array.isArray(jobs))throw new Error('Feed did not return jobs');

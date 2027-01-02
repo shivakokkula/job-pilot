@@ -58,3 +58,11 @@ test('Gmail OAuth uses single-use bound state, PKCE, send-only scope, encrypted 
  assert.equal(sanitizeOutreach([{id:'one',jobId:'1',company:'A',title:'Role',channel:'email',recipient:'a@example.invalid',message:'Hi',status:'Draft',secret:'discard'}])[0].secret,undefined);
  }finally{db.close()}
 });
+
+test('SmartRecruiters selected country sampling requests UAE and Ireland only, not default India',async()=>{
+ const mock=globalThis.fetch,calls=[];
+ try{globalThis.fetch=async url=>{const p=new URL(url);calls.push(p.searchParams.get('country'));return Response.json({totalFound:900,content:[{id:(p.searchParams.get('country')||'global')+p.searchParams.get('offset')}]})};
+  const result=await smartList('DeliveryHero',['AE','IE','invalid']);
+  assert(calls.includes('ae'));assert(calls.includes('ie'));assert(!calls.includes('in'));assert(!calls.includes('invalid'));assert(result.partial);
+ }finally{globalThis.fetch=mock}
+});
